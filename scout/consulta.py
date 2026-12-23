@@ -2,7 +2,8 @@
 import re
 from difflib import get_close_matches
 
-from .paises import patrones
+from .config import AMBITOS, LIGAS
+from .paises import gentilicio, patrones
 from .texto import clave, normalizar
 
 _PUESTOS = [
@@ -53,6 +54,10 @@ _METRICAS = [
     (r"xg|peligros[oa]s?|peligro|ocasiones de gol|llegada al gol", ["xg"]),
     (r"en el area|(?:toques|recepciones) en el area|presencia en el area", ["recepcionesArea"]),
     (r"goles|gol|goleador(?:es|a)?|definicion|definidor(?:es)?|finalizador(?:es)?", ["goles"]),
+    (r"(?:tiros?|remates?) al arco", ["tirosAlArco"]),
+    (r"punteria|buen remate", ["punteria"]),
+    (r"efectiv(?:[oa]s?|idad)|conversion|eficaz|eficacia|eficaces", ["conversion"]),
+    (r"(?:poc[oa]s|menos) faltas|limpi[oa]s?", ["faltas"]),
     (r"tiros?|remates?|disparos?|rematador(?:es)?", ["tiros"]),
     (r"vallas?(?: invictas?)?|arcos? en cero", ["vallas"]),
     (r"continuidad|titular(?:es)?|regularidad|que jueguen? siempre", ["continuidad"]),
@@ -66,19 +71,45 @@ _METRICAS = [
 # Van antes las frases que contienen a otras: "salidas del arco", "goles y asistencias".
 _METRICAS.sort(key=lambda m: m[1] not in (["salidas"], ["participacion"]))
 
-# "más de 10 goles": palabra -> total de la campaña.
+# "más de 10 goles": palabra -> (total del torneo, métrica cada 90 minutos).
 _TOTALES = {
-    "goles": "goles", "asistencias": "asistencias", "tiros": "tiros", "remates": "tiros",
-    "pases clave": "pasesClave", "regates": "regatesCompletados", "recuperaciones": "recuperaciones",
-    "intercepciones": "intercepciones", "atajadas": "atajadas", "minutos": "minutos", "partidos": "partidos",
+    "goles": ("total.goles", "goles"), "asistencias": ("total.asistencias", "asistencias"),
+    "tiros": ("total.tiros", "tiros"), "remates": ("total.tiros", "tiros"),
+    "tiros al arco": ("total.tirosAlArco", "tirosAlArco"), "pases clave": ("total.pasesClave", "pasesClave"),
+    "regates": ("total.regatesCompletados", "regates"), "faltas": ("total.faltas", "faltas"),
+    "recuperaciones": ("total.recuperaciones", "recuperaciones"),
+    "intercepciones": ("total.intercepciones", "intercepciones"),
+    "atajadas": ("total.atajadas", None), "amarillas": ("total.amarillas", None),
+    "minutos": ("minutos", None), "partidos": ("partidos", None), "partidos de titular": ("titular", None),
 }
 
-_AMBITOS = [
-    (r"(?:liga|futbol|torneo) argentin[oa]|liga profesional", "argentina"),
-    (r"brasileirao|(?:liga|futbol|torneo) brasile[nr][oa]|serie a", "brasil"),
-    (r"(?:liga|futbol|torneo) colombian[oa]|liga betplay", "colombia"),
-    (r"copa america|seleccion(?:es)?", "selecciones"),
-]
+
+
+def _nombres_de_torneos():
+    """[(expresión, ámbitos)]. Las segundas van antes: "segunda argentina" contiene "argentina"."""
+    segundas = [d for d in LIGAS.values() if d.get("segunda")]
+    primeras = [d for d in LIGAS.values() if not d.get("segunda")]
+    salida = []
+    for d in segundas:
+        g = gentilicio(d["pais"])
+        salida.append((rf"{d['alias']}|(?:segunda|ascenso)(?: division| categoria)? (?:de )?{g}", [d["ambito"]]))
+    paises = {d["pais"] for d in LIGAS.values() if d["pais"]} | {"Uruguay"}
+    for pais in paises - {d["pais"] for d in segundas}:
+        salida.append((rf"(?:segunda|ascenso)(?: division| categoria)? (?:de )?{gentilicio(pais)}", None))
+    salida.append((rf"(?:ligas?|futbol|torneo|campeonato|primera)(?: division)? (?:de |del )?{gentilicio('Uruguay')}", None))
+    salida.append((r"segundas?(?: division(?:es)?| categorias?)?|(?:del )?ascenso", [d["ambito"] for d in segundas]))
+    # Con el país nombrado primero: "serie a de Ecuador" no es la de Brasil.
+    salida += [(rf"(?:ligas?|futbol|torneo|campeonato|primera|serie a)(?: division)? (?:de |del )?{gentilicio(d['pais'])}",
+                [d["ambito"]]) for d in primeras if d["pais"]]
+    salida += [(d["alias"], [d["ambito"]]) for d in primeras if d["alias"]]
+    salida.append((r"primera(?: division| categoria)?", [d["ambito"] for d in primeras if d["pais"]]))
+    salida.append((r"copa america|seleccion(?:es)?", ["selecciones"]))
+    # Las copas también se pueden pedir juntas.
+    salida.append((r"copas", [a for a in ("libertadores", "sudamericana") if a in AMBITOS]))
+    return salida
+
+
+_AMBITOS = _nombres_de_torneos()
 
 _RELLENO = set("""a al algun alguna alguno anos año ano aporte bueno buena buenos buenas busca buscame buscando
 busco capaz club con cual cuales dame de del el ella en entre equipo es ese eso esta este futbol futbolista
@@ -124,9 +155,8 @@ def _altura(texto):
 
 def interpretar(texto, indice):
     """Devuelve filtros, métricas pedidas, jugador de referencia y lo que no se entendió."""
-    r = {"puestos": [], "pierna": None, "ambito": None, "nacionalidades": [],
-         "equipo": None, "nombre": None, "edadMin": None, "edadMax": None, "alturaMin": None,
-         "alturaMax": None, "valorMax": None, "minimos": {}, "metricas": [], "parecidoA": None, "noEntendido": []}
+    r = {"puestos": [], "pierna": None, "ambitos": [], "nacionalidades": [],
+         "equipo": None, "nombre": None, "rangos": {}, "metricas": [], "parecidoA": None, "noEntendido": []}
     normal = re.sub(r"(?<!\d)[.,]|[.,](?!\d)", " ", normalizar(texto))
     t = _Texto(" ".join(normal.split()))
     _leer(t, r, indice)
@@ -157,38 +187,58 @@ def _leer(t, r, indice):
         else:
             r["noEntendido"].append(m[1].strip())
 
-    # Altura antes que edad: "más de 1,85" no son años.
-    metros = r"([12][.,]\d{1,2}|1[5-9]\d|2[01]\d)(?: ?(?:m|mts?|metros|cm))?(?: de alt(?:o|ura))?"
-    if m := t.sacar(rf"(?:mas de|mayor(?:es)? (?:de|a)|minimo|al menos|desde|arriba de) {metros}"):
-        r["alturaMin"] = _altura(m[1])
-    if m := t.sacar(rf"(?:menos de|menor(?:es)? (?:de|a)|maximo|hasta|abajo de) {metros}"):
-        r["alturaMax"] = _altura(m[1])
+    def rango(clave_, minimo=None, maximo=None):
+        antes = r["rangos"].get(clave_, (None, None))
+        r["rangos"][clave_] = (antes[0] if minimo is None else minimo, antes[1] if maximo is None else maximo)
 
-    if m := t.sacar(rf"(?:que )?(?:valgan? |cuesten? |de |valor )?(?:hasta|menos de|menor a|maximo|por) {_NUMERO} (millon(?:es)?|mil|palos)"
-                    r"(?: de)?(?: euros?)?"):
-        r["valorMax"] = _numero(m[1]) * (1_000 if m[2] == "mil" else 1_000_000)
+    # Altura antes que edad: "más de 1,85" no son años.
+    metros = r"([12][.,]\d{1,2}|1[5-9]\d|2[01]\d)(?: ?(?:m|mts?|metros|cm))?(?: de alt(?:o|ura))?(?! [a-z]*(?:gol|asist|min|tiro|remat|partid))"
+    if m := t.sacar(rf"(?:mas de|mayor(?:es)? (?:de|a)|minimo|al menos|desde|arriba de) {metros}"):
+        rango("estatura", minimo=_altura(m[1]))
+    if m := t.sacar(rf"(?:menos de|menor(?:es)? (?:de|a)|maximo|hasta|abajo de) {metros}"):
+        rango("estatura", maximo=_altura(m[1]))
+
+    millones = r"(millon(?:es)?|mil|palos)(?: de)?(?: euros?)?"
+    if m := t.sacar(rf"(?:de |con )?entre {_NUMERO} y {_NUMERO} {millones}"):
+        escala = 1_000 if m[3] == "mil" else 1_000_000
+        rango("valorMercado", *sorted((_numero(m[1]) * escala, _numero(m[2]) * escala)))
+    if m := t.sacar(rf"(?:que )?(?:valgan? |cuesten? |de |valor )?(?:mas de|al menos|minimo|desde) {_NUMERO} {millones}"):
+        rango("valorMercado", minimo=_numero(m[1]) * (1_000 if m[2] == "mil" else 1_000_000))
+    if m := t.sacar(rf"(?:que )?(?:valgan? |cuesten? |de |valor )?(?:hasta|menos de|menor a|maximo|por) {_NUMERO} {millones}"):
+        rango("valorMercado", maximo=_numero(m[1]) * (1_000 if m[2] == "mil" else 1_000_000))
 
     for palabra in sorted(_TOTALES, key=len, reverse=True):
-        if m := t.sacar(rf"(?:con )?(mas de|al menos|minimo|como minimo|desde) (\d+) {palabra}"):
-            r["minimos"][_TOTALES[palabra]] = int(m[2]) + (m[1] == "mas de")
+        total, por_90 = _TOTALES[palabra]
+        cada = r"( por partido| cada 90(?: minutos)?)?"
+        if m := t.sacar(rf"(?:con )?entre {_NUMERO} y {_NUMERO} {palabra}{cada}"):
+            rango(por_90 if m[3] and por_90 else total, *sorted((_numero(m[1]), _numero(m[2]))))
+        if m := t.sacar(rf"(?:con )?(mas de|al menos|minimo|como minimo|desde) {_NUMERO} {palabra}{cada}"):
+            # "más de 10 goles" son 11; "más de 1,5 por partido" es desde 1,5.
+            entero = m[1] == "mas de" and not (m[3] and por_90)
+            rango(por_90 if m[3] and por_90 else total, minimo=_numero(m[2]) + entero)
+        if m := t.sacar(rf"(?:con )?(menos de|maximo|como maximo|hasta) {_NUMERO} {palabra}{cada}"):
+            entero = m[1] == "menos de" and not (m[3] and por_90)
+            rango(por_90 if m[3] and por_90 else total, maximo=_numero(m[2]) - entero)
 
     if m := t.sacar(r"(?:de )?entre (\d{2}) y (\d{2})(?: anos)?"):
-        r["edadMin"], r["edadMax"] = sorted((int(m[1]), int(m[2])))
+        rango("edad", *sorted((int(m[1]), int(m[2]))))
     if m := t.sacar(r"sub ?(\d{2})"):
-        r["edadMax"] = int(m[1])
+        rango("edad", maximo=int(m[1]))
     if m := t.sacar(r"(?:de )?(?:menor(?:es)? (?:de|a)|menos de)(?: los)? (\d{2})(?: anos)?"):
-        r["edadMax"] = int(m[1]) - 1
+        rango("edad", maximo=int(m[1]) - 1)
     if m := t.sacar(r"(?:de )?hasta (\d{2})(?: anos)?"):
-        r["edadMax"] = int(m[1])
+        rango("edad", maximo=int(m[1]))
     if m := t.sacar(r"(?:de )?(?:mayor(?:es)? (?:de|a)|mas de)(?: los)? (\d{2})(?: anos)?"):
-        r["edadMin"] = int(m[1]) + 1
-    if t.sacar(r"joven(?:es)?|juveniles|juvenil|promesas?") and r["edadMax"] is None:
-        r["edadMax"] = 23
+        rango("edad", minimo=int(m[1]) + 1)
+    if t.sacar(r"joven(?:es)?|juveniles|juvenil|promesas?") and "edad" not in r["rangos"]:
+        rango("edad", maximo=23)
 
-    for patron, ambito in _AMBITOS:
-        if t.sacar(patron):
-            r["ambito"] = ambito
-            break
+    for patron, ambitos in _AMBITOS:
+        while t.sacar(patron):
+            if ambitos is None:
+                r["noEntendido"].append("esa liga (la fuente no la tiene)")
+                continue
+            r["ambitos"] += [a for a in ambitos if a not in r["ambitos"]]
 
     if t.sacar(r"zurd[oa]s?|izquierd[oa]s?|(?:pierna|pie) izquierd[oa]"):
         r["pierna"] = "izquierda"
@@ -199,7 +249,7 @@ def _leer(t, r, indice):
 
     # Un rasgo negado que no sabemos puntuar se informa en vez de leerse al revés.
     for patron, metricas in _METRICAS:
-        inversa = metricas in (["perdidas"], ["golesRecibidos"], ["tarjetas"])
+        inversa = metricas in (["perdidas"], ["golesRecibidos"], ["tarjetas"], ["faltas"])
         if not inversa and (m := t.sacar(rf"(?:sin|no|poc[oa]s?|menos|que no)(?: teng[ae]n?| hag[ae]n?)? {_MUCHO}(?:{patron})")):
             r["noEntendido"].append(m[0])
 
@@ -240,6 +290,8 @@ def _nombres(t, r, indice):
 def _buscar_equipo(frase, indice):
     exactos = [e for e in indice.equipos if clave(e) == frase]
     parciales = [e for e in indice.equipos if f" {frase} " in f" {clave(e)} "]
+    # "River" es River Plate antes que Boston River.
+    parciales.sort(key=lambda e: (not clave(e).startswith(frase + " "), -indice.tamanio_equipo[e], len(e)))
     return (exactos or parciales or [None])[0]
 
 

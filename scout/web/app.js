@@ -7,8 +7,8 @@ const EJEMPLOS = [
   "Extremo zurdo sub 23 de la liga argentina",
   "Delantero goleador hasta 3 millones",
   "Parecido a Leandro Paredes",
-  "Arquero con vallas invictas del Brasileirão",
-  "Mediocampista uruguayo con recuperaciones",
+  "Arquero con vallas invictas de la liga peruana",
+  "Delantero de la segunda argentina con más de 10 goles",
 ];
 let elegidos = []; // hasta dos jugadores para comparar
 let pedidoActual = 0;
@@ -51,24 +51,49 @@ function parametros() {
   return p;
 }
 
+/** El valor de mercado se escribe en millones y la búsqueda lo espera en euros. */
+function enEuros(p) {
+  const q = { ...p };
+  for (const k of ["min.valorMercado", "max.valorMercado"]) if (q[k]) q[k] = String(q[k] * 1e6);
+  return q;
+}
+
+function pintarRangos() {
+  let activos = 0;
+  document.querySelectorAll(".rango").forEach((r) => {
+    const activo = [...r.querySelectorAll("input")].some((i) => i.value);
+    r.classList.toggle("activo", activo);
+    activos += activo;
+  });
+  $("#activos").textContent = activos ? `(${activos} en uso)` : "";
+}
+
+// Si la búsqueda salió del formulario no hay que volver a llenarlo: borraría lo que se está escribiendo.
+let desdeFormulario = false;
+
 function irABuscar() {
   const destino = `#/?${new URLSearchParams(parametros())}`;
   if (location.hash === destino) mostrarBusqueda(new URLSearchParams(destino.slice(3)));
-  else location.hash = destino;
+  else {
+    desdeFormulario = true;
+    location.hash = destino;
+  }
 }
 
 async function mostrarBusqueda(p) {
   detalle.hidden = true;
   $("#vista-busqueda").hidden = false;
   document.title = "Buscador de scouting";
-  $("#q").value = p.get("q") || "";
-  for (const c of formulario.elements) if (c.name) c.value = p.get(c.name) || "";
+  if (!desdeFormulario) {
+    $("#q").value = p.get("q") || "";
+    for (const c of formulario.elements) if (c.name) c.value = p.get(c.name) || "";
+  }
+  desdeFormulario = false;
+  pintarRangos();
   const turno = ++pedidoActual;
   let r;
   try {
-    const { valor, ...consulta } = parametros();
-    if (valor) consulta.valorMax = valor * 1e6;
-    r = await pedir("buscar", consulta);
+    r = await pedir("buscar", enEuros(parametros()));
   } catch (e) {
     if (turno === pedidoActual) mostrarError($("#lectura"), e);
     return;
@@ -89,8 +114,9 @@ function lectura(r) {
   const recorte = r.total > r.resultados.length ? `, se muestran los ${r.resultados.length} mejores` : "";
   p.push(h("p", {}, h("strong", {}, cuantos), recorte, r.interpretacion.length ? `. Entendí: ${r.interpretacion.join(" · ")}` : ""));
   if (r.noEntendido.length) p.push(h("p", { class: "aviso" }, `No entendí: ${r.noEntendido.join(", ")}. No lo tuve en cuenta.`));
-  if (r.sinDato) p.push(h("p", { class: "aviso" }, `Quedaron afuera ${numero(r.sinDato)} por no tener un dato pedido (edad, altura, pierna o valor).`));
+  if (r.sinDato) p.push(h("p", { class: "aviso" }, `Quedaron afuera ${numero(r.sinDato)} por no tener un dato pedido (como edad, altura, pierna, valor o tiros).`));
   for (const s of r.sinMetrica) p.push(h("p", { class: "aviso" }, `Sin datos de ${s.metrica} en: ${s.ambitos.join(", ")}. Esos jugadores no aparecen.`));
+  for (const c of r.parciales) p.push(h("p", { class: "aviso" }, `${c.nombre}: la fuente solo trae el detalle de ${c.con} de ${c.total} partidos.`));
   if (!r.total && r.pocosMinutos) p.push(h("p", { class: "tenue" }, `Hay ${numero(r.pocosMinutos)} que cumplen, pero con muy pocos minutos para evaluarlos.`));
   else if (!r.total && !r.sinDato) p.push(h("p", { class: "tenue" }, "Probá sacando algún filtro."));
   return p;
@@ -160,13 +186,13 @@ function vistaFicha(f) {
       h("div", { class: "acciones" },
         f.evaluada && h("button", { class: "principal", onclick: () => { location.hash = `#/?${new URLSearchParams({ q: `parecido a ${f.nombre}` })}`; } }, "Buscar parecidos"),
         botonComparar(f))),
-    h("dl", {}, dato("Nivel en su puesto", f.general === null ? null : `${f.general} de 100`), dato("Partidos", f.partidos),
+    h("dl", {}, dato("Nivel en su puesto", f.general === null ? null : `${f.general} de 100`), dato("Partidos", `${f.partidos} (${f.titular} de titular)`),
       dato("Minutos", numero(f.minutos)), dato("Goles", f.goles), dato("Asistencias", f.asistencias),
       dato("Edad en ese torneo", f.edad), dato("Altura", f.estatura && `${numero(f.estatura)} m`),
       dato("Pierna", pierna[f.pierna]), dato("Nacionalidad", f.nacionalidad),
       dato("Valor de mercado", f.valorMercado && euros(f.valorMercado)),
       dato("Fin de contrato", f.finContrato && f.finContrato.split("-").reverse().join("/"))),
-    !f.completa && h("p", { class: "tenue" }, "En esta liga la fuente mide goles, asistencias, minutos y tarjetas, pero no pases, duelos ni recuperaciones."),
+    !f.completa && h("p", { class: "tenue" }, "En este torneo la fuente mide goles, asistencias, minutos, tarjetas y, en casi todos, tiros, faltas y atajadas. No mide pases, duelos ni recuperaciones."),
     !f.evaluada && h("p", { class: "aviso" }, `Jugó menos de ${f.minimoMinutos} minutos: es muy poco para compararlo con otros.`),
     h("h2", {}, "Lo que más importa en su puesto"),
     f.evaluada && h("p", { class: "tenue" }, `La barra muestra a qué porcentaje de su puesto supera, dentro de ${f.ambitoNombre}. En tarjetas, pérdidas y goles en contra, una barra más larga significa menos.`),
@@ -220,6 +246,16 @@ function navegar() {
   pintarBandeja();
 }
 
+function campoRango(d) {
+  const millones = d.clave === "valorMercado";
+  const unidad = millones ? "millones de €" : d.unidad;
+  const casilla = (borde, palabra) => h("input", { name: `${borde}.${d.clave}`, type: "number", step: "any", min: 0,
+    "aria-label": `${d.nombre}, ${palabra}`,
+    placeholder: d[borde] === null ? palabra : `${palabra} ${numero(d[borde] / (millones ? 1e6 : 1))}` });
+  return h("fieldset", { class: "rango" }, h("legend", {}, d.nombre, unidad && h("span", { class: "tenue" }, ` (${unidad})`)),
+    casilla("min", "mín."), casilla("max", "máx."));
+}
+
 async function cargarOpciones() {
   const o = await pedir("opciones");
   const llenar = (nombre, pares) => {
@@ -227,9 +263,12 @@ async function cargarOpciones() {
     s.replaceChildren(s.options[0], ...pares.map(([v, t]) => h("option", { value: v }, t)));
   };
   llenar("puestos", Object.entries(o.puestos));
-  llenar("ambito", Object.entries(o.ambitos));
+  llenar("ambitos", Object.entries(o.ambitos));
   llenar("metricas", Object.entries(o.metricas));
   llenar("nacionalidades", o.nacionalidades.map((n) => [n, n]));
+  $("#rangos-perfil").replaceChildren(...o.rangos.perfil.map(campoRango));
+  $("#rangos-copa").replaceChildren(...o.rangos.soloCopa.map(campoRango));
+  $("#rangos-rendimiento").replaceChildren(...o.rangos.rendimiento.map(campoRango));
 }
 
 let cargando = false;

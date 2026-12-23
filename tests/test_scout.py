@@ -2,14 +2,16 @@ import csv
 import gzip
 import io
 import json
+import sqlite3
 import threading
 import unittest
 import urllib.error
 import urllib.request
+from datetime import date, timedelta
 from unittest import mock
 
-from scout import buscador, carga, transfermarkt
-from scout.base import abrir, leer_ajuste
+from scout import buscador, carga, espn, transfermarkt
+from scout.base import abrir
 from scout.config import CONTADORES
 from scout.consulta import interpretar
 from scout.puntajes import Indice, pierna_habil
@@ -83,15 +85,13 @@ class Extraccion(unittest.TestCase):
 def fila(id_, nombre, puesto="mediocentro", minutos=90, equipo_=1, pais="Argentina", completo=None, **datos):
     base = dict.fromkeys(CONTADORES, 0) | {"pasesIntentados": 40, "pasesCompletados": 30, "pasesDerecha": 30}
     return base | {"idJugador": id_, "idEquipo": equipo_, "nombre": nombre, "nombreCompleto": completo or nombre,
-                   "nacionalidad": pais, "puesto": puesto, "minutosJugados": minutos, "xg": 0.0} | datos
+                   "nacionalidad": pais, "puesto": puesto, "titular": 1, "minutosJugados": minutos,
+                   "minutosDetalle": minutos, "xg": 0.0} | datos
 
 
-def partido(id_, version="v1"):
-    def lado(l, i, nombre):
-        return {f"{l}_team_id": i, f"{l}_team_name": nombre, "country": {"name": "Spain"}}
-    return {"match_id": id_, "match_date": "2016-01-10", "home_score": 1, "away_score": 0,
-            "match_status": "available", "last_updated": version,
-            "home_team": lado("home", 1, "Leicester City"), "away_team": lado("away", 2, "Real Madrid")}
+def partido(id_, fecha="2016-01-10", **datos):
+    return {"id": id_, "fecha": fecha, "localId": 1, "localNombre": "Leicester City", "localGoles": 1,
+            "visitanteId": 2, "visitanteNombre": "Real Madrid", "visitanteGoles": 0, "version": "v1"} | datos
 
 
 PLANTEL = [
@@ -108,11 +108,11 @@ PLANTEL = [
 
 def base_de_prueba(ruta=":memory:"):
     con = abrir(ruta)
-    datos = {"nombre": "Copa América", "pais": None, "temporada": "2024", "ambito": "selecciones"}
-    temporada = carga._registrar_competicion(con, (223, 282), datos)
+    datos = {"nombre": "Copa América", "pais": None, "ambito": "selecciones"}
+    carga._temporada(con, 5, datos, "2024", [])
     for n in range(12):
         filas = PLANTEL + ([fila(99, "Pocos Minutos", recuperaciones=50)] if n == 0 else [])
-        carga.guardar_partido(con, temporada, partido(n), filas)
+        carga._guardar_partido(con, 5, partido(n), filas)
     return con
 
 
@@ -147,6 +147,27 @@ class Busqueda(unittest.TestCase):
     def test_filtros_pisan_al_texto(self):
         self.assertEqual(set(self.nombres("delantero", puestos=["central"])), {"Sergio Ramos", "Central Bajo"})
 
+    def test_liga_que_no_esta_se_avisa(self):
+        for texto in ("delantero de la segunda de Chile", "delantero de la liga uruguaya"):
+            r = interpretar(texto, self.i)
+            self.assertEqual((r["ambitos"], r["nacionalidades"]), ([], []))
+            self.assertEqual(r["noEntendido"], ["esa liga (la fuente no la tiene)"])
+
+    def test_minimos_y_maximos(self):
+        def con(**rangos):
+            return {x["nombre"] for x in buscador.buscar(self.i, "mediocampista", rangos=rangos)["resultados"]}
+        self.assertEqual(con(recuperaciones=(6, None)), {"N'Golo Kanté", "Zurdo Quitador", "Diestro Medio"})
+        self.assertEqual(con(recuperaciones=(6, 10)), {"Zurdo Quitador", "Diestro Medio"})
+        self.assertEqual(con(recuperaciones=(6, 10), intercepciones=(None, 2)), {"Diestro Medio"})
+        self.assertEqual(con(minutos=(2000, None)), set())
+        r = buscador.buscar(self.i, "delantero", rangos={"total.goles": (20, None)})
+        self.assertEqual([x["nombre"] for x in r["resultados"]], ["Goleador Nato"])
+        self.assertIn("Goles desde 20", r["interpretacion"])
+
+    def test_opciones_de_rangos(self):
+        o = {x["clave"]: x for x in buscador.opciones_de_rangos(self.i)["soloCopa"]}
+        self.assertEqual((o["recuperaciones"]["min"], o["recuperaciones"]["max"]), (0, 12))
+
     def test_edad_sin_dato_se_excluye_y_avisa(self):
         r = buscador.buscar(self.i, "mediocampista sub 23")
         self.assertEqual((r["total"], r["sinDato"]), (0, 4))
@@ -173,19 +194,33 @@ class Interpretacion(unittest.TestCase):
 
     def test_casos(self):
         casos = {
-            "defensor central de más de 1,85": {"puestos": ["central"], "alturaMin": 1.85, "edadMin": None},
-            "central de mas de 185 cm": {"alturaMin": 1.85, "edadMin": None},
-            "extremo menor de 23 años": {"puestos": ["extremo"], "edadMax": 22},
-            "lateral entre 20 y 25 años": {"edadMin": 20, "edadMax": 25},
-            "delantero con más de 10 goles": {"minimos": {"goles": 11}, "metricas": []},
+            "defensor central de más de 1,85": {"puestos": ["central"], "rangos": {"estatura": (1.85, None)}},
+            "central de mas de 185 cm": {"rangos": {"estatura": (1.85, None)}},
+            "extremo menor de 23 años": {"puestos": ["extremo"], "rangos": {"edad": (None, 22)}},
+            "lateral entre 20 y 25 años": {"rangos": {"edad": (20, 25)}},
+            "delantero con más de 10 goles": {"rangos": {"total.goles": (11, None)}, "metricas": []},
+            "delantero con entre 5 y 10 goles sub 23": {"rangos": {"total.goles": (5, 10), "edad": (None, 23)}},
+            "extremo con más de 1,5 tiros por partido": {"rangos": {"tiros": (1.5, None)}, "metricas": []},
+            "volante con menos de 5 amarillas": {"rangos": {"total.amarillas": (None, 4)}},
             "arquero que salga del arco": {"puestos": ["arquero"], "metricas": ["salidas"]},
             "mediocampista defensivo": {"puestos": ["mediocentro"], "metricas": []},
             "central fuerte de arriba y con buen pie": {"metricas": ["aereos", "volumenAereo", "precisionPase"]},
             "volante con recuperasiones": {"metricas": ["recuperaciones"]},
-            "extremo de la liga argentina": {"ambito": "argentina", "nacionalidades": []},
-            "enganche uruguayo del Brasileirão": {"nacionalidades": ["Uruguay"], "ambito": "brasil"},
-            "delantero hasta 3 millones": {"valorMax": 3e6, "edadMax": None},
-            "lateral de menos de 500 mil euros": {"valorMax": 5e5, "edadMax": None},
+            "delantero efectivo con tiros al arco": {"metricas": ["tirosAlArco", "conversion"]},
+            "extremo de la liga argentina": {"ambitos": ["argentina"], "nacionalidades": []},
+            "enganche uruguayo del Brasileirão": {"nacionalidades": ["Uruguay"], "ambitos": ["brasil"]},
+            "lateral de la liga de Perú": {"ambitos": ["peru"], "nacionalidades": []},
+            "arquero de la primera división chilena": {"ambitos": ["chile"], "nacionalidades": []},
+            "delantero chileno": {"ambitos": [], "nacionalidades": ["Chile"]},
+            "central de la segunda división argentina": {"ambitos": ["argentina2"], "nacionalidades": []},
+            "central del Brasileirão Serie B": {"ambitos": ["brasil2"]},
+            "delantero del ascenso": {"ambitos": ["argentina2", "brasil2"]},
+            "delantero de la serie A de Ecuador": {"ambitos": ["ecuador"]},
+            "delantero de la Sudamericana": {"ambitos": ["sudamericana"]},
+            "extremo entre 1 y 3 millones": {"rangos": {"valorMercado": (1e6, 3e6)}},
+            "extremo de la Copa Libertadores": {"ambitos": ["libertadores"]},
+            "delantero hasta 3 millones": {"rangos": {"valorMercado": (None, 3e6)}},
+            "lateral de menos de 500 mil euros": {"rangos": {"valorMercado": (None, 5e5)}},
             "delantero con goles y asistencias": {"metricas": ["participacion"]},
         }
         for texto, esperado in casos.items():
@@ -201,68 +236,80 @@ class Interpretacion(unittest.TestCase):
         self.assertEqual((r["metricas"], r["noEntendido"]), ([], ["sin goles"]))
 
 
-JUEGO = {"game_id": "10", "competition_id": "ARG1", "season": "2025", "date": "2026-02-01", "home_club_id": "1",
-         "away_club_id": "2", "home_club_goals": "2", "away_club_goals": "1", "home_club_name": "Boca", "away_club_name": "River"}
+MIL = espn.DESPLAZAMIENTO
+JUEGO = partido(MIL + 10, "2026-02-01", localId=MIL + 1, localNombre="Boca Juniors", localGoles=2,
+                visitanteId=MIL + 2, visitanteNombre="River Plate", visitanteGoles=1)
 
 
-def en_lista(id_, club, tipo="starting_lineup", puesto="Centre-Back"):
-    return {"game_id": "10", "player_id": str(id_), "club_id": str(club), "player_name": f"J{id_}", "type": tipo,
-            "position": puesto}
+def en_lista(id_, puesto="CD", titular=True, **stats):
+    base = {"totalShots": 1, "shotsOnTarget": 1, "goalAssists": 0} | stats
+    return {"athlete": {"id": str(id_), "displayName": f"J{id_}"}, "starter": titular, "subbedIn": not titular,
+            "position": {"abbreviation": puesto}, "stats": [{"name": k, "value": v} for k, v in base.items()]}
 
 
-def suceso(tipo, minuto, id_, club, detalle="", entra="", asiste=""):
-    return {"game_id": "10", "type": tipo, "minute": str(minuto), "player_id": str(id_), "club_id": str(club),
-            "description": detalle, "player_in_id": entra, "player_assist_id": asiste}
+def suceso(tipo, minuto, equipo_, *quienes):
+    return {"type": {"text": tipo}, "clock": {"value": minuto * 60}, "team": {"id": str(equipo_)},
+            "scoringPlay": "Goal" in tipo or "Scored" in tipo, "participants": [{"athlete": {"id": str(q)}} for q in quienes]}
+
+
+def resumen_espn(sin_stats=False, quitar=None):
+    locales = [en_lista(1, "F", goalAssists=1, totalShots=3)] + [en_lista(n) for n in range(2, 12)] + [en_lista(50, "SUB", False)]
+    visitantes = [en_lista(20, "G", saves=4)] + [en_lista(n) for n in range(21, 31)]
+    for j in (*locales, *visitantes) if sin_stats else ():
+        j["stats"] = []
+    sucesos = [suceso("Penalty - Scored", 20, 1, 1), suceso("Goal - Header", 50, 1, 3, 1), suceso("Substitution", 60, 1, 50, 1),
+               suceso("Red Card", 70, 2, 21), suceso("Own Goal", 80, 2, 4)]
+    return {"rosters": [{"team": {"id": "1"}, "roster": locales}, {"team": {"id": "2"}, "roster": visitantes}],
+            "keyEvents": [e for e in sucesos if e["type"]["text"] != quitar]}
 
 
 def perfil(id_, nombre, pais="Argentina", nacio="1990-05-01", posicion="Midfield"):
     return {"player_id": str(id_), "name": nombre, "country_of_citizenship": pais, "date_of_birth": nacio + " 00:00:00",
-            "height_in_cm": "180", "position": posicion, "sub_position": "Central Midfield", "foot": "left",
-            "market_value_in_eur": "2000000", "contract_expiration_date": "2026-12-31 00:00:00"}
+            "height_in_cm": "180", "position": posicion, "foot": "left", "market_value_in_eur": "2000000",
+            "contract_expiration_date": "2026-12-31 00:00:00"}
 
 
-FORMACION = [en_lista(1, 1), en_lista(2, 1, "substitutes", "Defender"), en_lista(3, 1), en_lista(4, 2),
-             en_lista(5, 2, puesto="Goalkeeper"), en_lista(6, 2, "substitutes")]
-SUCESOS = [suceso("Goals", 20, 1, 1, ", Penalty, 1. Goal of the Season"),
-           suceso("Goals", 50, 3, 1, ", Header", asiste="1"),
-           suceso("Substitutions", 60, 1, 1, ", Tactical", entra="2"),
-           suceso("Cards", 70, 4, 2, "Second yellow  , Foul"),
-           suceso("Goals", 80, 3, 2, ", Own-goal")]
-
-
-class Sudamerica(unittest.TestCase):
+class Espn(unittest.TestCase):
     def test_minutos_goles_y_goles_en_contra(self):
-        filas = {f["nombre"]: f for f in transfermarkt.extraer(JUEGO, FORMACION, SUCESOS, {"2": "central"})}
-        self.assertEqual({n: f["minutosJugados"] for n, f in filas.items()},
-                         {"J1": 60, "J2": 30, "J3": 90, "J4": 70, "J5": 90})
-        self.assertEqual([filas["J1"][k] for k in ("goles", "golesSinPenal", "asistencias")], [1, 0, 1])
-        self.assertEqual(filas["J3"]["goles"], 1)  # el gol en contra no se le suma
-        self.assertEqual({n: f["golesRecibidos"] for n, f in filas.items()},
-                         {"J1": 0, "J2": 1, "J3": 1, "J4": 2, "J5": 2})
-        self.assertEqual((filas["J1"]["vallasInvictas"], filas["J5"]["vallasInvictas"]), (1, 0))
-        self.assertEqual((filas["J4"]["rojas"], filas["J4"]["amarillas"]), (1, 0))
+        filas = {f["nombre"]: f for f in espn.extraer(resumen_espn(), JUEGO)}
+        self.assertEqual(len(filas), 23)
+        self.assertEqual([filas[f"J{n}"]["minutosJugados"] for n in (1, 50, 3, 21)], [60, 30, 90, 70])
+        self.assertEqual([filas["J1"][k] for k in ("goles", "golesSinPenal", "asistencias", "tiros")], [1, 0, 1, 2])
+        self.assertEqual((filas["J3"]["goles"], filas["J4"]["goles"]), (1, 0))  # el gol en contra no suma
+        self.assertEqual([filas[f"J{n}"]["golesRecibidos"] for n in (1, 50, 3, 20)], [0, 1, 1, 2])
+        self.assertEqual((filas["J50"]["puesto"], filas["J50"]["titular"]), ("delantero", 0))
+        self.assertEqual((filas["J21"]["rojas"], filas["J20"]["atajadas"]), (1, 4))
         self.assertIsNone(filas["J1"]["pasesIntentados"])
 
-    def test_elige_la_ultima_temporada_con_suficientes_partidos(self):
-        def temporada(nombre, anio, n):
-            return [{**JUEGO, "game_id": f"{nombre}{i}", "season": nombre, "date": f"{anio}-03-01"} for i in range(n)]
-        elegidos = transfermarkt.ultimas_temporadas(temporada("a", 2024, 200) + temporada("b", 2025, 150)
-                                                    + temporada("c", 2026, 20))
-        self.assertEqual({p["season"] for p in elegidos.values()}, {"b"})
-        self.assertEqual(transfermarkt.periodo(["2026-01-22", "2026-05-05"]), "ene–may 2026")
-        self.assertEqual(transfermarkt.periodo(["2025-07-12", "2026-05-05"]), "jul 2025–may 2026")
+    def test_sin_detalle_no_inventa_ceros(self):
+        f = espn.extraer(resumen_espn(sin_stats=True), JUEGO)[0]
+        self.assertEqual((f["tiros"], f["minutosDetalle"], f["asistencias"]), (None, 0, 1))
 
+    def test_partido_incompleto_se_descarta(self):
+        for falta in ("Goal - Header", "Substitution"):
+            self.assertEqual(espn.extraer(resumen_espn(quitar=falta), JUEGO), [])
+        self.assertEqual(espn.extraer({}, JUEGO), [])
+
+    def test_periodo(self):
+        self.assertEqual(espn.periodo(["2026-01-22", "2026-05-05"]), "ene–may 2026")
+        self.assertEqual(espn.periodo(["2025-07-12", "2026-05-05"]), "jul 2025–may 2026")
+
+
+class Perfiles(unittest.TestCase):
     def test_solo_cruza_si_hay_un_unico_candidato(self):
         con = base_de_prueba()
-        transfermarkt.guardar(con, {}, {}, [
-            perfil("1", "N'Golo Kanté", "France", "1991-03-29"),
-            perfil("2", "Diestro Medio"), perfil("3", "Diestro Medio", nacio="1988-01-01"),
-            perfil("4", "Zurdo Quitador", "Spain"), perfil("5", "Goleador Nato", nacio="2010-01-01"),
-            perfil("6", "Sergio Ramos", posicion="Goalkeeper")], {}, {})
+        with con:
+            con.execute("update jugadores set nacimientoFuente = '1999-09-09' where nombre in ('Zurdo Tranquilo', 'Punta Flojo')")
+        n = transfermarkt.cruzar(con, [
+            perfil(1, "N'Golo Kanté", "France", "1991-03-29"), perfil(2, "Diestro Medio"),
+            perfil(3, "Diestro Medio", nacio="1988-01-01"), perfil(4, "Zurdo Quitador", "Spain"),
+            perfil(5, "Goleador Nato", nacio="2010-01-01"), perfil(6, "Sergio Ramos", posicion="Goalkeeper"),
+            perfil(7, "Z. Tranquilo", "Chile", "1999-09-09"), perfil(8, "Punta Otro", nacio="1999-09-09")])
+        self.assertEqual(n, 2)  # Kanté por nombre y país; Tranquilo por fecha de nacimiento y apellido
         c = {x["nombre"]: x for x in Indice(con).campanas.values()}
         self.assertEqual([c["N'Golo Kanté"][k] for k in ("edad", "estatura", "pierna", "valorMercado", "finContrato")],
                          [24, 1.8, "izquierda", 2000000, "2026-12-31"])
-        self.assertEqual([n for n, x in c.items() if x["edad"]], ["N'Golo Kanté"])
+        self.assertEqual({n for n, x in c.items() if x["valorMercado"]}, {"N'Golo Kanté", "Zurdo Tranquilo"})
 
 
 class Fuentes(unittest.TestCase):
@@ -271,10 +318,14 @@ class Fuentes(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         con = base_de_prueba()
-        juegos = {str(n): {**JUEGO, "game_id": str(n)} for n in range(12)}
-        transfermarkt.guardar(con, juegos, {"1": "Boca Juniors", "2": "River Plate"},
-                              [perfil(1, "Diestro Medio"), perfil(3, "Otro Central")],
-                              dict.fromkeys(juegos, SUCESOS), dict.fromkeys(juegos, FORMACION))
+        juegos = [{**JUEGO, "id": MIL + n} for n in range(12)]
+        carga._temporada(con, MIL, {"nombre": "Liga Profesional", "pais": "Argentina", "ambito": "argentina"}, "2026", juegos)
+        for n, j in enumerate(juegos):
+            carga._guardar_partido(con, MIL, j, espn.extraer(resumen_espn(sin_stats=n > 3), j))
+        with con:
+            con.execute("update jugadores set nombre = 'Diestro Medio', nombreCompleto = 'Diestro Medio', "
+                        "nacionalidad = 'Argentina' where nombre = 'J2'")
+        transfermarkt.cruzar(con, [perfil(1, "Diestro Medio")])
         cls.i = Indice(con)
 
     def test_misma_persona_en_las_dos_fuentes(self):
@@ -286,62 +337,97 @@ class Fuentes(unittest.TestCase):
         self.assertEqual({x["ambito"] for x in r["resultados"]}, {"selecciones"})
         self.assertEqual(r["sinMetrica"], [{"metrica": "recuperaciones", "ambitos": ["Liga Profesional (Argentina)"]}])
 
+    def test_detalle_en_pocos_partidos_no_se_usa(self):
+        c = next(c for c in self.i.campanas.values() if c["nombre"] == "J1")
+        self.assertIsNone(c["valores"]["tiros"])
+        self.assertEqual(c["valores"]["asistencias"], 1.5)
+
     def test_parecidos_no_mezcla_fuentes(self):
-        liga = next(c["id"] for c in self.i.campanas.values() if c["nombre"] == "Otro Central")
+        liga = next(c["id"] for c in self.i.campanas.values() if c["nombre"] == "J3")
         self.assertEqual({p["ambito"] for p in buscador.parecidos(self.i, liga)}, {"argentina"})
         self.assertIsNone(buscador.comparar(self.i, liga, "7-selecciones")["parecido"])
 
     def test_filtro_de_valor_y_equipo(self):
-        r = buscador.buscar(self.i, "central de Boca hasta 1 millon")
-        self.assertEqual((r["total"], r["noEntendido"]), (0, []))
-        self.assertEqual(buscador.buscar(self.i, "central de Boca hasta 2 millones")["total"], 2)
+        self.assertEqual(buscador.buscar(self.i, "central de Boca hasta 1 millon")["total"], 0)
+        self.assertEqual(buscador.buscar(self.i, "central de Boca hasta 2 millones")["total"], 1)
 
 
 class Carga(unittest.TestCase):
-    COMPETICION = {(223, 282): {"nombre": "Copa América", "pais": None, "temporada": "2024", "ambito": "selecciones"}}
+    LIGA = {"arg.1": {"id": 1, "nombre": "Liga Profesional", "pais": "Argentina", "ambito": "argentina", "minimo": 2}}
 
-    def correr(self, con, partidos, falla=(), publicacion="p1"):
-        bajados = []
+    def correr(self, con, partidos, falla=(), vacios=()):
+        """partidos: {id: (fecha, goles del local)}"""
+        pedidos = []
 
         def bajar(url):
-            if "/matches/" in url:
-                return json.dumps(partidos).encode()
-            if any(f"/{f}.json" in url for f in falla):
-                raise urllib.error.URLError("sin red")
-            if "/events/" in url:
-                return json.dumps([evento("Half End", periodo=2)]).encode()
-            return json.dumps([{"team_id": 1, "lineup": [jugador(1, "Uno", tramo(14))]}]).encode()
-
-        def bajar_en(url, archivo):
-            nombre = url.split("/")[-1].split(".")[0]
-            bajados.append(nombre)
-            filas = {"games": [{**JUEGO, "game_id": str(n)} for n in range(100)],
-                     "clubs": [{"club_id": "1", "name": "Boca"}], "players": [perfil(1, "Uno")],
-                     "game_events": SUCESOS, "game_lineups": FORMACION}[nombre]
+            pedidos.append(url)
+            if "scoreboard" in url:
+                lado = lambda l, i, g: {"homeAway": l, "score": str(g), "team": {"id": i, "displayName": f"E{i}"}}
+                return json.dumps({"events": [
+                    {"id": str(i), "date": f + "T20:00Z", "status": {"type": {"completed": True}},
+                     "competitions": [{"competitors": [lado("home", "1", g), lado("away", "2", 1)]}]}
+                    for i, (f, g) in partidos.items() if f[:4] in url.split("dates=")[1]]}).encode()
+            if "summary" in url:
+                id_ = int(url.split("=")[-1])
+                if id_ in falla:
+                    raise OSError("sin red")
+                return json.dumps({} if id_ in vacios else resumen_espn()).encode()
+            if url.endswith("/teams"):
+                return json.dumps({"sports": [{"leagues": [{"teams": [{"team": {"id": "1"}}]}]}]}).encode()
+            if "roster" in url:
+                return json.dumps({"athletes": [{"id": "3", "citizenship": "Peru", "dateOfBirth": "2000-01-05T08:00Z",
+                                                 "height": 70.0}]}).encode()
             texto = io.StringIO()
-            w = csv.DictWriter(texto, filas[0].keys())
+            w = csv.DictWriter(texto, perfil(1, "x").keys())
             w.writeheader()
-            w.writerows(filas)
-            archivo.write(gzip.compress(texto.getvalue().encode()))
+            w.writerow(perfil(9, "J3", "Peru", "2000-01-05"))
+            return gzip.compress(texto.getvalue().encode())
 
-        with mock.patch.object(carga, "descargar", bajar), mock.patch.object(carga, "descargar_en", bajar_en), \
-                mock.patch.object(carga, "encabezados", lambda url: {"ETag": publicacion}):
-            return carga.actualizar(con, competiciones=self.COMPETICION), bajados
+        with mock.patch.object(carga, "descargar", bajar):
+            r = carga.actualizar(con, ligas=self.LIGA, competiciones={})
+        return r, [int(u.split("=")[-1]) for u in pedidos if "summary" in u]
 
     def test_incremental_retoma_y_corrige(self):
         con = abrir(":memory:")
-        r, _ = self.correr(con, [partido(1), partido(2)], falla=(2,))
-        self.assertEqual((r["partidos"], len(r["errores"])), (2, 1))  # uno de copa y uno de liga
+        anio = espn.anios()[0]
+        viejos = {1: (f"{anio}-01-02", 2), 2: (f"{anio}-01-03", 2)}
+        r, _ = self.correr(con, viejos, falla=(2,))
+        self.assertEqual((r["partidos"], len(r["errores"])), (1, 1))
         self.assertTrue(carga.esta_vencida(con))
-        r, _ = self.correr(con, [partido(1), partido(2)])
-        self.assertEqual(r["errores"], [])
+        r, pedidos = self.correr(con, viejos)
+        self.assertEqual((r, pedidos), ({"partidos": 1, "errores": []}, [2]))
         self.assertFalse(carga.esta_vencida(con))
-        r, bajados = self.correr(con, [partido(1), partido(2)])
-        self.assertEqual((r["partidos"], bajados), (0, []))
-        r, bajados = self.correr(con, [partido(1), partido(2)], publicacion="p2")
-        self.assertEqual((r["partidos"], len(bajados)), (1, 5))
-        self.assertEqual(con.execute("select count(*) from partidos").fetchone()[0], 3)
-        self.assertIsNotNone(leer_ajuste(con, "actualizado"))
+        self.assertEqual(self.correr(con, viejos)[1], [])
+        j = con.execute("select * from jugadores where nombre = 'J3'").fetchone()
+        self.assertEqual((j["nacionalidad"], j["fechaNacimiento"], j["estatura"], j["piernaHabil"]),
+                         ("Peru", "2000-01-05", 1.8, "izquierda"))
+
+    def test_sin_formacion_reintenta_solo_si_es_reciente(self):
+        con = abrir(":memory:")
+        hoy = date.today()
+        ayer, antes = (hoy - timedelta(days=1)).isoformat(), (hoy - timedelta(days=60)).isoformat()
+        partidos = {1: (ayer, 2), 2: (antes, 2), 3: (antes, 2)}
+        with mock.patch.object(espn, "anios", lambda: (ayer[:4], antes[:4])):
+            self.LIGA["arg.1"]["minimo"] = 1
+            if ayer[:4] != antes[:4]:
+                self.skipTest("los dos partidos caen en años distintos")
+            self.correr(con, partidos, vacios=(1, 2))
+            self.assertEqual(self.correr(con, partidos)[1], [1])
+
+    def test_base_de_una_version_anterior_se_rehace(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            ruta = Path(d) / "vieja.db"
+            vieja = sqlite3.connect(ruta)
+            vieja.executescript("create table equipos (idEquipo integer primary key, nombre text, pais text);"
+                                "create table partidos (idPartido integer primary key, x references equipos);"
+                                "insert into equipos values (1, 'a', 'b'); insert into partidos values (1, 1);")
+            vieja.close()
+            con = abrir(ruta)
+            self.assertEqual(con.execute("select count(*) from equipos").fetchone()[0], 0)
+            con.execute("select conEstadisticas from partidos")
+            con.close()
 
 
 class Varios(unittest.TestCase):
@@ -372,7 +458,9 @@ class Varios(unittest.TestCase):
                     with e:
                         return e.code, e.read()
             self.assertEqual(json.loads(pedir("/api/buscar?q=delantero")[1])["total"], 2)
-            self.assertEqual(pedir("/api/buscar?edadMax=abc")[0], 400)
+            self.assertEqual(pedir("/api/buscar?min.edad=abc")[0], 400)
+            self.assertEqual(json.loads(pedir("/api/buscar?q=delantero&min.total.goles=5")[1])["total"], 1)
+            self.assertEqual(json.loads(pedir("/api/buscar?ambitos=argentina")[1])["total"], 0)
             self.assertEqual(pedir("/api/ficha?id=zzz")[0], 404)
             self.assertEqual(pedir("/../config.py")[0], 404)
             self.assertIn(b"Buscador", pedir("/")[1])

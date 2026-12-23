@@ -4,17 +4,21 @@ from pathlib import Path
 
 from .config import CONTADORES, RUTA_BASE
 
+# Subirla cuando cambien las tablas: la base se rehace, porque todo se puede volver a descargar.
+VERSION_ESQUEMA = 2
+
 ESQUEMA = f"""
 create table if not exists equipos (
     idEquipo integer primary key,
-    nombre text not null,
-    pais text
+    nombre text not null
 );
 create table if not exists jugadores (
     idJugador integer primary key,
     nombre text not null,
     nombreCompleto text not null,
     nacionalidad text,
+    nacimientoFuente text,
+    estaturaFuente real,
     fechaNacimiento text,
     estatura real,
     piernaHabil text,
@@ -42,13 +46,15 @@ create table if not exists partidos (
     idEquipoVisitante integer not null references equipos(idEquipo),
     golesLocal integer,
     golesVisitante integer,
-    version text not null
+    version text not null,
+    conEstadisticas integer not null
 );
 create table if not exists estadisticas_jugador_partido (
     idPartido integer not null references partidos(idPartido),
     idJugador integer not null references jugadores(idJugador),
     idEquipo integer not null references equipos(idEquipo),
     puesto text not null,
+    titular integer not null,
     minutosJugados integer not null check (minutosJugados > 0),
     xg real,
     {", ".join(c + " integer" for c in CONTADORES)},
@@ -66,7 +72,10 @@ def abrir(ruta=RUTA_BASE):
         Path(ruta).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(ruta, timeout=30)
     con.row_factory = sqlite3.Row
-    con.execute("pragma foreign_keys = on")
+    if con.execute("pragma user_version").fetchone()[0] != VERSION_ESQUEMA:
+        for (tabla,) in con.execute("select name from sqlite_master where type = 'table'").fetchall():
+            con.execute(f"drop table {tabla}")
+        con.execute(f"pragma user_version = {VERSION_ESQUEMA}")
     con.executescript(ESQUEMA)
     return con
 

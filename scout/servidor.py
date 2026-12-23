@@ -3,6 +3,7 @@ import json
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from math import isfinite
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -16,8 +17,7 @@ WEB = Path(__file__).parent / "web"
 ARCHIVOS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
             "/estilo.css": ("estilo.css", "text/css")}
 UNA_HORA = 3600
-LISTAS = {"puestos", "nacionalidades", "metricas"}
-NUMEROS = {"edadMin", "edadMax", "alturaMin", "alturaMax", "valorMax", "minutos"}
+LISTAS = {"puestos", "ambitos", "nacionalidades", "metricas"}
 
 
 class Aplicacion:
@@ -62,14 +62,15 @@ class Aplicacion:
         if ruta == "/api/estado":
             return {**self.carga, "actualizado": self.actualizado, "ultimoPartido": self.ultimo_partido, "campanas": len(i.campanas)}
         if ruta == "/api/opciones":
-            return {"puestos": PUESTOS, "ambitos": AMBITOS,
+            return {"puestos": PUESTOS, "ambitos": {k: v for k, v in AMBITOS.items() if i.cobertura.get(k, (0,))[0]},
+                    "rangos": buscador.opciones_de_rangos(i),
                     "nacionalidades": i.nacionalidades,
                     "metricas": {k: v[0] for k, v in METRICAS.items()}}
         if ruta == "/api/buscar":
-            filtros = {k: v.split(",") if k in LISTAS else float(v) if k in NUMEROS else v
+            filtros = {k: v.split(",") if k in LISTAS else v
                        for k, v in p.items() if k in buscador.FILTROS and v}
             filtros["metricas"] = [m for m in filtros.get("metricas", []) if m in METRICAS]
-            return buscador.buscar(i, p.get("q", "")[:300], filtros)
+            return buscador.buscar(i, p.get("q", "")[:300], filtros, _rangos(p))
         if ruta == "/api/sugerencias":
             return buscador.sugerencias(i, p.get("q", "")[:100])
         if ruta == "/api/ficha":
@@ -77,6 +78,20 @@ class Aplicacion:
         if ruta == "/api/comparar":
             return buscador.comparar(i, p.get("a"), p.get("b"))
         return None
+
+
+def _rangos(p):
+    """min.<dato>=n y max.<dato>=n -> {dato: (mínimo, máximo)}"""
+    rangos = {}
+    for k, v in p.items():
+        borde, _, dato = k.partition(".")
+        if borde in ("min", "max") and v and buscador.es_rango(dato):
+            minimo, maximo = rangos.get(dato, (None, None))
+            n = float(v)
+            if not isfinite(n):
+                raise ValueError(k)
+            rangos[dato] = (n, maximo) if borde == "min" else (minimo, n)
+    return rangos
 
 
 def _manejador(app):

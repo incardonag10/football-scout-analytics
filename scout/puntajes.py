@@ -1,16 +1,18 @@
 """Convierte totales en percentiles comparables dentro de cada puesto."""
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 
-from .config import AMBITOS, CONTADORES, METRICAS, MINUTOS_MINIMOS, PARTE_MINIMA, PESOS
+from .config import (AMBITOS, CON_DETALLE, CONTADORES, METRICAS, MINUTOS_MINIMOS, PARTE_MINIMA,
+                     PESOS)
 from .paises import en_espanol
-from .transfermarkt import DESPLAZAMIENTO
 
 # Peso del promedio del puesto al evaluar muestras chicas.
 PARTIDOS_DE_REFERENCIA = 3
 INTENTOS_DE_REFERENCIA = 20
 PASES_PARA_PIERNA = 50
+# Corre los identificadores de Transfermarkt para que no choquen con los de las otras fuentes.
+PERSONA = 5_000_000_000
 
 
 def pierna_habil(derecha, izquierda):
@@ -36,7 +38,8 @@ class Indice:
         self._leer(con)
         self._minimos()
         self._evaluar()
-        self.equipos = sorted({e for c in self.campanas.values() for e in c["equipos"]})
+        self.tamanio_equipo = Counter(e for c in self.campanas.values() for e in c["equipos"])
+        self.equipos = sorted(self.tamanio_equipo)
         self.nacionalidades = sorted({c["nacionalidad"] for c in self.campanas.values()
                                       if c["nacionalidad"]})
         self.competiciones = sorted({x for c in self.campanas.values() for x in c["competiciones"]})
@@ -46,8 +49,9 @@ class Indice:
         # Un renglón por jugador, ámbito, equipo, competición y puesto; se juntan abajo.
         # Un jugador cruzado entre las dos fuentes es la misma persona.
         consulta = f"""
-            select coalesce(j.idTransfermarkt + {DESPLAZAMIENTO}, j.idJugador) persona, j.nombre, j.nombreCompleto, j.nacionalidad, j.fechaNacimiento,
-                   j.estatura, j.piernaHabil, j.valorMercado, j.finContrato, t.ambito, e.nombre equipo, c.nombre || ' ' || t.temporada competicion,
+            select coalesce(j.idTransfermarkt + {PERSONA}, j.idJugador) persona,
+                   j.nombre, j.nombreCompleto, j.nacionalidad, j.fechaNacimiento, j.estatura, j.piernaHabil,
+                   j.valorMercado, j.finContrato, t.ambito, s.titular, e.nombre equipo, c.nombre || ' ' || t.temporada competicion,
                    s.puesto, count(*) partidos, max(p.fecha) hasta, {sumas}
             from estadisticas_jugador_partido s
             join jugadores j using (idJugador)
@@ -55,13 +59,17 @@ class Indice:
             join temporadas t using (idTemporada)
             join competiciones c using (idCompeticion)
             join equipos e on e.idEquipo = s.idEquipo
-            group by j.idJugador, t.ambito, s.idEquipo, t.idTemporada, s.puesto"""
+            group by j.idJugador, t.ambito, s.idEquipo, t.idTemporada, s.puesto, s.titular"""
         grupos = defaultdict(list)
         for f in con.execute(consulta):
             grupos[f["persona"], f["ambito"]].append(f)
         jugados = {(f["ambito"], f["nombre"]): f["n"] for f in con.execute(
-            """select t.ambito, e.nombre, count(*) n from partidos p join temporadas t using (idTemporada)
-               join equipos e on e.idEquipo in (p.idEquipoLocal, p.idEquipoVisitante) group by 1, 2""")}
+            """select t.ambito, e.nombre, count(distinct s.idPartido) n from estadisticas_jugador_partido s
+               join partidos p using (idPartido) join temporadas t using (idTemporada)
+               join equipos e using (idEquipo) group by 1, 2""")}
+        self.cobertura = {f["ambito"]: (f["con"], f["total"]) for f in con.execute(
+            """select ambito, sum(conEstadisticas) con, count(*) total from partidos
+               join temporadas using (idTemporada) group by ambito""")}
         self.partidos = defaultdict(int)
         for (ambito, _), n in jugados.items():
             self.partidos[ambito] = max(n, self.partidos[ambito])
@@ -69,12 +77,20 @@ class Indice:
             minutos = {k: defaultdict(int) for k in ("puesto", "equipo", "competicion")}
             for f in filas:
                 for k, cuenta in minutos.items():
-                    cuenta[f[k]] += f["minutosJugados"]
+                    # El puesto lo definen los partidos de titular: el suplente entra donde hace falta.
+                    peso = 10 if k == "puesto" and f["titular"] else 1
+                    cuenta[f[k]] += peso * f["minutosJugados"]
             orden = {k: sorted(v, key=v.get, reverse=True) for k, v in minutos.items()}
             totales = {c: _suma(f[c] for f in filas) for c in (*CONTADORES, "xg", "partidos")}
             totales["minutos"] = sum(f["minutosJugados"] for f in filas)
-            totales["minutosEquipo"] = 90 * sum(jugados[ambito, e] for e in minutos["equipo"])
-            totales["remates"] = _suma((totales["atajadas"], totales["golesRecibidos"]))
+            totales["minutosEquipo"] = max(totales["minutos"], 90 * sum(jugados[ambito, e] for e in minutos["equipo"]))
+            # Con menos de la mitad de los minutos medidos, el detalle no representa al jugador.
+            if totales["minutosDetalle"] * 2 < totales["minutos"]:
+                totales.update(dict.fromkeys(CON_DETALLE))
+            if orden["puesto"][0] != "arquero":
+                totales.update(atajadas=None, vallasInvictas=None, salidas=None)
+            totales["remates"] = None if totales["atajadas"] is None \
+                else _suma((totales["atajadas"], totales["golesRecibidos"]))
             totales["aportes"] = _suma((totales["golesSinPenal"], totales["asistencias"]))
             totales["tarjetas"] = _suma((totales["amarillas"], totales["rojas"]))
             j = filas[0]
@@ -90,7 +106,8 @@ class Indice:
                 "pierna": j["piernaHabil"]
                 or pierna_habil(totales["pasesDerecha"] or 0, totales["pasesIzquierda"] or 0),
                 "valorMercado": j["valorMercado"], "finContrato": j["finContrato"],
-                "partidos": totales["partidos"], "minutos": totales["minutos"],
+                "partidos": totales["partidos"],
+                "titular": sum(f["partidos"] for f in filas if f["titular"]), "minutos": totales["minutos"],
                 "totales": totales,
             }
 
@@ -120,15 +137,15 @@ class Indice:
             return t[arriba]
         if abajo:
             return 100 * t[arriba] / t[abajo] if t[abajo] else None
-        return 90 * t[arriba] / c["minutos"]
+        return 90 * t[arriba] / _minutos(c, arriba)
 
     @staticmethod
     def _percentiles(grupo, metrica):
         _, arriba, abajo, mas_es_mejor = METRICAS[metrica]
-        grupo = [c for c in grupo if c["totales"][arriba] is not None]
+        grupo = [c for c in grupo if c["valores"][metrica] is not None or (abajo and c["totales"][abajo] == 0)]
         if not grupo:
             return
-        base = (lambda c: c["totales"][abajo]) if abajo else (lambda c: c["minutos"] / 90)
+        base = (lambda c: c["totales"][abajo]) if abajo else (lambda c: _minutos(c, arriba) / 90)
         referencia = INTENTOS_DE_REFERENCIA if abajo else PARTIDOS_DE_REFERENCIA
         media = sum(c["totales"][arriba] for c in grupo) / (sum(map(base, grupo)) or 1)
         ajustados = [(c["totales"][arriba] + referencia * media) / (base(c) + referencia) for c in grupo]
@@ -141,6 +158,10 @@ class Indice:
             c["percentiles"][metrica] = p if mas_es_mejor else 100 - p
 
 
+def _minutos(c, contador):
+    return c["totales"]["minutosDetalle"] if contador in CON_DETALLE else c["minutos"]
+
+
 def _suma(valores):
     """Suma lo medido; si no hay nada medido, no inventa un cero."""
     valores = [v for v in valores if v is not None]
@@ -150,4 +171,4 @@ def _suma(valores):
 def promedio(percentiles, pesos):
     """Promedio ponderado de las métricas que tienen dato."""
     con_dato = {m: p for m, p in pesos.items() if m in percentiles}
-    return sum(percentiles[m] * p for m, p in con_dato.items()) / sum(con_dato.values())
+    return sum(percentiles[m] * p for m, p in con_dato.items()) / sum(con_dato.values()) if con_dato else 50
