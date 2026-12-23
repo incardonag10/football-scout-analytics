@@ -1,75 +1,78 @@
-# Data & Search Project
+# Football Scout Analytics
 
-Proyecto personal desarrollado como parte de mi formación en Ingeniería en Informática y Data Analytics.
+Buscador de futbolistas para scouting, enfocado en Sudamérica. Escribís lo que necesitás en español y devuelve jugadores ordenados de 0 a 100 según cuánto encajan, con los motivos.
 
-## Objetivo
+Proyecto personal de mi formación en Ingeniería en Informática y Data Analytics.
 
-El objetivo del proyecto es desarrollar progresivamente un sistema capaz de almacenar, procesar, analizar y buscar información utilizando distintas herramientas y tecnologías.
+## Cómo usarlo
 
-El proyecto comenzará con la construcción y consulta de bases de datos mediante SQL y evolucionará hacia un motor de búsqueda capaz de encontrar y ordenar resultados de acuerdo con distintos criterios de relevancia.
+Hace falta Python 3.10 o superior. No hay que instalar nada más.
 
-Como aplicación final, se plantea desarrollar un buscador de oportunidades laborales que permita analizar ofertas y encontrar aquellas que presenten mayor compatibilidad con el perfil de un usuario.
-
-## Tecnologías
-
-Durante el desarrollo del proyecto se utilizarán progresivamente:
-
-- SQL
-- SQL Server
-- Python
-- Excel
-- Power Query
-- Power BI
-- Git y GitHub
-
-Más adelante podrán incorporarse herramientas de desarrollo web e inteligencia artificial.
-
-## Funcionalidades proyectadas
-
-El sistema buscará permitir:
-
-- Almacenar información estructurada en una base de datos.
-- Realizar consultas y filtros mediante SQL.
-- Procesar y limpiar información utilizando Python.
-- Buscar registros mediante distintos criterios.
-- Crear un sistema de puntuación de relevancia.
-- Ordenar resultados según su compatibilidad.
-- Analizar tendencias y patrones dentro de los datos.
-- Crear dashboards y visualizaciones.
-- Desarrollar una interfaz para realizar búsquedas.
-
-## Estructura del repositorio
-
-```text
-/
-├── sql/
-│   ├── ejercicios/
-│   ├── consultas/
-│   └── database/
-│
-├── python/
-│
-├── excel/
-│
-├── power-bi/
-│
-├── projects/
-│
-└── README.md
+```bash
+python -m scout
 ```
 
-## Estado del proyecto
+La primera vez descarga unos 200 MB y tarda unos minutos. Después abre `http://localhost:8000` y, mientras esté abierto, revisa solo cada 7 días si hay datos nuevos.
 
-🚧 En desarrollo.
+También funciona desde la terminal:
 
-Actualmente el proyecto se encuentra en su etapa inicial, enfocada en SQL, diseño de bases de datos y consultas.
+```bash
+python -m scout buscar "extremo zurdo sub 23 de la liga argentina"
+```
 
-Las funcionalidades se irán incorporando a medida que avance mi formación y desarrollo del proyecto.
+```bash
+python -m scout actualizar
+```
+
+### Qué se le puede pedir
+
+- **Puesto, pierna, edad, altura y valor:** "defensor central de más de 1,85 hasta 3 millones"
+- **Cualidades:** "delantero goleador", "arquero con vallas invictas", "lateral con asistencias"
+- **Totales:** "delantero con más de 5 goles"
+- **Liga, equipo o nacionalidad:** "enganche uruguayo del Brasileirão"
+- **Parecidos:** "parecido a Leandro Paredes"
+
+Lo que no entiende lo muestra en pantalla.
+
+## Datos
+
+| Torneo | Período | Qué mide |
+|---|---|---|
+| Liga Profesional (Argentina) | ene–may 2026 | Goles, asistencias, minutos, tarjetas y goles en contra |
+| Brasileirão | ene–jun 2026 | Lo mismo |
+| Liga colombiana | jul–nov 2025 | Lo mismo |
+| Copa América | 2024 | Además pases, duelos, recuperaciones, regates y presión |
+
+Las ligas y los perfiles salen de [Transfermarkt Datasets](https://github.com/dcaribou/transfermarkt-datasets), que está en pausa desde julio de 2026. La Copa América sale de [StatsBomb Open Data](https://github.com/statsbomb/open-data). Los datos no se incluyen en el repositorio.
+
+## Cómo se calcula el puntaje
+
+1. Cada jugador se compara con los de su puesto en su mismo torneo.
+2. Se mide cada 90 minutos. Hay que haber jugado el 30 % de los minutos posibles, y al menos 270.
+3. Con pocos minutos, el número se acerca al promedio del puesto para que una racha corta no engañe.
+4. Si pedís algo puntual, pesa 80 % eso y 20 % el nivel general. Los pesos están en `scout/config.py`.
+
+**Límites:** sin pases ni duelos en las ligas, el puntaje de defensores y mediocampistas es orientativo y se apoya en el valor de mercado, que es una opinión y no un rendimiento. Los puntajes de ligas distintas no miden la diferencia de nivel entre ellas.
+
+## Estructura
+
+```text
+scout/          motor de búsqueda
+  config.py         ligas, métricas y pesos
+  transfermarkt.py  ligas sudamericanas y perfiles
+  statsbomb.py      Copa América
+  carga.py          actualización incremental
+  puntajes.py       percentiles por puesto
+  consulta.py       interpretación del texto
+  buscador.py       búsqueda, ficha, parecidos y comparación
+  servidor.py, web/ página local
+sql/            modelo original en MySQL y consultas de práctica (correr en orden, 01 a 05)
+tests/          pruebas: python -m unittest
+docs/           diseño y plan
+```
 
 ## Autor
 
-**Giovanni Incardona**
-
-Estudiante de Ingeniería en Informática — UADE
+**Giovanni Incardona**, estudiante de Ingeniería en Informática (UADE).
 
 Intereses: Data Analytics, Sistemas, Automatización y Desarrollo de Software.

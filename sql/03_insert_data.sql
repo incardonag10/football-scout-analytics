@@ -36,7 +36,7 @@ values
 select * from temporadas;
 
 insert into jugadores
-	(nombre, apellido, posicion, fechaNacimiento, pais, PiernaHabil, estatura)
+	(nombre, apellido, posicion, fechaNacimiento, nacionalidad, piernaHabil, estatura)
 values
 	('Giovanni', 'Incardona', 'Mediocampista', '2007-05-22', 'Argentina', 'derecha', '1.75'),
     ('Gianfranco', 'Conforti', 'Mediocampista', '2007-12-25', 'Argentina', 'derecha', '1.78');
@@ -65,10 +65,6 @@ where j.posicion = 'Mediocampista'
 and e.nombre <> 'Lanus'
 and je.fechaFinal is null;
     
--- modifico pais en jugadores por nacionalidad
-alter table jugadores
-rename column pais to nacionalidad;
-
 describe jugadores;
 
 
