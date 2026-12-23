@@ -107,6 +107,12 @@ Slovenia|Eslovenia|esloven
 South Africa|Sudáfrica|sudafrican
 Spain|España|espanol
 Suriname|Surinam|
+Syria|Siria|siri
+El Salvador|El Salvador|salvadoren
+Guatemala|Guatemala|guatemaltec
+Lebanon|Líbano|libanes
+Malaysia|Malasia|malasi
+Puerto Rico|Puerto Rico|puertorriquen
 Sweden|Suecia|suec
 Switzerland|Suiza|suiz
 Togo|Togo|togoles
@@ -120,14 +126,29 @@ Wales|Gales|gales
 Zimbabwe|Zimbabue|zimbabuens
 """
 
+# Otras formas de escribir los países de la tabla.
+_ALIAS = {
+    "korea south": "Korea (South)", "cote divoire": "Côte d'Ivoire", "turkiye": "Turkey",
+    "bosnia herzegovina": "Bosnia and Herzegovina", "united states": "United States of America",
+    "dr congo": "Congo, (Kinshasa)", "congo": "Congo (Brazzaville)", "czechia": "Czech Republic",
+    "the gambia": "Gambia", "north macedonia": "Macedonia, Republic of", "iran": "Iran, Islamic Republic of",
+    "venezuela": "Venezuela (Bolivarian Republic)", "bolivia plurinational state of": "Bolivia",
+}
+
 _FILAS = [linea.split("|") for linea in _TABLA.strip().splitlines()]
 _ESPANOL = {clave(fuente): espanol for fuente, espanol, _ in _FILAS}
 # Terminaciones de gentilicio: argentin-o/a/os/as, frances-a/es, marroqui-es, belga-s...
 _TERMINACION = r"(?:o|a|os|as|e|es|s|i|is)?"
 
 
+def igual_pais(nombre):
+    """Una misma clave para las distintas formas de escribir un país."""
+    n = clave(nombre or "")
+    return clave(_ALIAS.get(n, n))
+
+
 def en_espanol(fuente):
-    return _ESPANOL.get(clave(fuente or ""), fuente)
+    return _ESPANOL.get(igual_pais(fuente), fuente)
 
 
 def patrones():

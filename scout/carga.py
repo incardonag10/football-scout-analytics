@@ -1,36 +1,58 @@
 """Descarga incremental: solo baja partidos nuevos o corregidos en la fuente."""
 import json
+import shutil
 import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+from http.client import HTTPException
 
-from . import perfiles
+from . import transfermarkt
 from .base import guardar_ajuste, leer_ajuste
 from .config import COMPETICIONES, CONTADORES, DIAS_ENTRE_ACTUALIZACIONES, STATSBOMB
 from .statsbomb import extraer
 
 COLUMNAS = ("idPartido", "idJugador", "idEquipo", "puesto", "minutosJugados", "xg", *CONTADORES)
-# Cambia cuando cambia extraer(): obliga a recalcular los partidos ya cargados.
-VERSION_EXTRACCION = "1"
+# Cambiarla cuando cambie cómo se extraen los datos: obliga a recalcular los partidos ya cargados.
+VERSION_EXTRACCION = "2"
 
 
-def descargar(url, intentos=4):
+def _pedir(url, leer, metodo="GET", intentos=4):
+    """Abre la dirección y devuelve leer(respuesta), con reintentos si falla la red."""
     for intento in range(intentos):
         try:
-            pedido = urllib.request.Request(url, headers={"User-Agent": "buscador-scouting"})
+            pedido = urllib.request.Request(url, headers={"User-Agent": "buscador-scouting"}, method=metodo)
             with urllib.request.urlopen(pedido, timeout=60) as r:
-                return r.read()
+                return leer(r)
         except urllib.error.HTTPError as e:
             if e.code < 500 and e.code != 429:
                 raise
             error = e
-        except OSError as e:
+        except (OSError, HTTPException) as e:
             error = e
         if intento < intentos - 1:
             time.sleep(2 ** intento)
-    raise error
+    raise OSError(f"No se pudo descargar {url}: {error}")
+
+
+def descargar(url):
+    return _pedir(url, lambda r: r.read())
+
+
+def descargar_en(url, archivo):
+    """Para archivos grandes: escribe a disco sin cargarlos en memoria."""
+    def copiar(r):
+        archivo.seek(0)
+        archivo.truncate()
+        shutil.copyfileobj(r, archivo, 1 << 20)
+        if r.length:
+            raise OSError("la descarga se cortó")
+    _pedir(url, copiar)
+
+
+def encabezados(url):
+    return _pedir(url, lambda r: r.headers, "HEAD")
 
 
 def _json(ruta):
@@ -110,20 +132,24 @@ def actualizar(con, avisar=lambda texto, hechos, total: None, competiciones=COMP
                 nuevos += 1
             except (OSError, ValueError, KeyError) as e:
                 errores.append(f"Partido {partido['match_id']}: {e!r}")
-            avisar("Cargando partidos", i, len(pendientes))
+            avisar("Cargando Copa América", i, len(pendientes))
 
-    avisar("Sumando edades y alturas", 0, 0)
-    perfiles_nuevos = 0
     try:
-        perfiles_nuevos = perfiles.actualizar(con, descargar)
-    except (OSError, ValueError, KeyError) as e:
-        errores.append(f"Edades y alturas: {e}")
+        publicada = f"{VERSION_EXTRACCION}|{transfermarkt.version(encabezados)}"
+        if publicada != leer_ajuste(con, "transfermarkt") or nuevos:
+            datos = transfermarkt.leer(descargar_en, lambda texto: avisar(texto, 0, 0))
+            avisar("Guardando ligas sudamericanas", 0, 0)
+            nuevos += transfermarkt.guardar(con, *datos)
+            with con:
+                guardar_ajuste(con, "transfermarkt", publicada)
+    except (OSError, EOFError, ValueError, KeyError) as e:
+        errores.append(f"Ligas sudamericanas: {e!r}")
 
     # Si algo falló no se marca como al día: se reintenta en el próximo arranque.
     if not errores:
         with con:
             guardar_ajuste(con, "actualizado", datetime.now(timezone.utc).isoformat())
-    return {"partidos": nuevos, "perfiles": perfiles_nuevos, "errores": errores}
+    return {"partidos": nuevos, "errores": errores}
 
 
 def esta_vencida(con):

@@ -4,11 +4,11 @@ const $ = (s) => document.querySelector(s);
 const formulario = $("#busqueda");
 const detalle = $("#vista-detalle");
 const EJEMPLOS = [
-  "Mediocampista zurdo con muchas recuperaciones",
-  "Parecido a Kanté",
-  "Defensor central fuerte de arriba y con buen pie",
-  "Extremo argentino gambeteador",
-  "Delantero con más de 15 goles que no pierda la pelota",
+  "Extremo zurdo sub 23 de la liga argentina",
+  "Delantero goleador hasta 3 millones",
+  "Parecido a Leandro Paredes",
+  "Arquero con vallas invictas del Brasileirão",
+  "Mediocampista uruguayo con recuperaciones",
 ];
 let elegidos = []; // hasta dos jugadores para comparar
 let pedidoActual = 0;
@@ -32,7 +32,8 @@ async function pedir(ruta, parametros = {}) {
 }
 
 const numero = (n) => n.toLocaleString("es-AR", { maximumFractionDigits: 2 });
-const conValor = (m) => (m.valor === null ? "sin dato" : m.unidad === "%" ? `${numero(Math.round(m.valor))} %` : `${numero(m.valor)} ${m.unidad}`);
+const euros = (n) => (n >= 1e6 ? `€ ${numero(n / 1e6)} M` : `€ ${numero(n / 1e3)} mil`);
+const conValor = (m) => (m.valor === null ? "sin dato" : m.unidad === "€" ? euros(m.valor) : m.unidad === "%" ? `${numero(Math.round(m.valor))} %` : `${numero(m.valor)} ${m.unidad}`);
 const pierna = { izquierda: "Zurdo", derecha: "Diestro", ambas: "Las dos piernas" };
 const enlace = (j) => h("a", { href: `#/jugador/${j.id}` }, j.nombre);
 
@@ -65,7 +66,9 @@ async function mostrarBusqueda(p) {
   const turno = ++pedidoActual;
   let r;
   try {
-    r = await pedir("buscar", parametros());
+    const { valor, ...consulta } = parametros();
+    if (valor) consulta.valorMax = valor * 1e6;
+    r = await pedir("buscar", consulta);
   } catch (e) {
     if (turno === pedidoActual) mostrarError($("#lectura"), e);
     return;
@@ -86,14 +89,15 @@ function lectura(r) {
   const recorte = r.total > r.resultados.length ? `, se muestran los ${r.resultados.length} mejores` : "";
   p.push(h("p", {}, h("strong", {}, cuantos), recorte, r.interpretacion.length ? `. Entendí: ${r.interpretacion.join(" · ")}` : ""));
   if (r.noEntendido.length) p.push(h("p", { class: "aviso" }, `No entendí: ${r.noEntendido.join(", ")}. No lo tuve en cuenta.`));
-  if (r.sinDato) p.push(h("p", { class: "aviso" }, `Quedaron afuera ${numero(r.sinDato)} por no tener el dato de edad, altura o pierna.`));
+  if (r.sinDato) p.push(h("p", { class: "aviso" }, `Quedaron afuera ${numero(r.sinDato)} por no tener un dato pedido (edad, altura, pierna o valor).`));
+  for (const s of r.sinMetrica) p.push(h("p", { class: "aviso" }, `Sin datos de ${s.metrica} en: ${s.ambitos.join(", ")}. Esos jugadores no aparecen.`));
   if (!r.total && r.pocosMinutos) p.push(h("p", { class: "tenue" }, `Hay ${numero(r.pocosMinutos)} que cumplen, pero con muy pocos minutos para evaluarlos.`));
   else if (!r.total && !r.sinDato) p.push(h("p", { class: "tenue" }, "Probá sacando algún filtro."));
   return p;
 }
 
 function datosCortos(j) {
-  return [j.puestoNombre, pierna[j.pierna], j.edad && `${j.edad} años`, j.nacionalidad].filter(Boolean).join(" · ");
+  return [j.puestoNombre, pierna[j.pierna], j.edad && `${j.edad} años`, j.nacionalidad, j.valorMercado && euros(j.valorMercado)].filter(Boolean).join(" · ");
 }
 
 function fila(j) {
@@ -158,17 +162,20 @@ function vistaFicha(f) {
         botonComparar(f))),
     h("dl", {}, dato("Nivel en su puesto", f.general === null ? null : `${f.general} de 100`), dato("Partidos", f.partidos),
       dato("Minutos", numero(f.minutos)), dato("Goles", f.goles), dato("Asistencias", f.asistencias),
-      dato("Edad en esa etapa", f.edad), dato("Altura", f.estatura && `${numero(f.estatura)} m`),
-      dato("Pierna", pierna[f.pierna]), dato("Nacionalidad", f.nacionalidad)),
+      dato("Edad en ese torneo", f.edad), dato("Altura", f.estatura && `${numero(f.estatura)} m`),
+      dato("Pierna", pierna[f.pierna]), dato("Nacionalidad", f.nacionalidad),
+      dato("Valor de mercado", f.valorMercado && euros(f.valorMercado)),
+      dato("Fin de contrato", f.finContrato && f.finContrato.split("-").reverse().join("/"))),
+    !f.completa && h("p", { class: "tenue" }, "En esta liga la fuente mide goles, asistencias, minutos y tarjetas, pero no pases, duelos ni recuperaciones."),
     !f.evaluada && h("p", { class: "aviso" }, `Jugó menos de ${f.minimoMinutos} minutos: es muy poco para compararlo con otros.`),
     h("h2", {}, "Lo que más importa en su puesto"),
-    f.evaluada && h("p", { class: "tenue" }, `La barra muestra a qué porcentaje de su puesto supera, dentro de ${f.ambitoNombre}.`),
-    barras(f.claves), h("h2", {}, "Resto del juego"), barras(f.otras),
+    f.evaluada && h("p", { class: "tenue" }, `La barra muestra a qué porcentaje de su puesto supera, dentro de ${f.ambitoNombre}. En tarjetas, pérdidas y goles en contra, una barra más larga significa menos.`),
+    barras(f.claves), f.otras.length > 0 && [h("h2", {}, "Otros números"), barras(f.otras)],
     f.parecidos.length > 0 && [h("h2", {}, "Jugadores parecidos"),
       h("ul", { class: "parecidos" }, f.parecidos.map((j) => h("li", {}, h("strong", {}, j.puntaje),
         h("span", {}, enlace(j), h("span", { class: "tenue" }, ` ${j.equipos[0]} · ${j.ambitoNombre}`)),
         h("button", { class: "enlace", onclick: () => { location.hash = `#/comparar/${f.id}/${j.id}`; } }, "Comparar"))))],
-    f.otrasCampanas.length > 0 && [h("h2", {}, "Otra etapa de este jugador"),
+    f.otrasCampanas.length > 0 && [h("h2", {}, "Otros torneos de este jugador"),
       f.otrasCampanas.map((j) => h("p", {}, h("a", { href: `#/jugador/${j.id}` }, `${j.ambitoNombre}: ${j.equipos.join(", ")}`)))],
   ];
 }
@@ -179,9 +186,9 @@ function vistaComparar(c) {
     h("div", { class: "tenue" }, `${j.puestoNombre} · ${j.equipos[0]} · ${j.ambitoNombre}`));
   return [volver(), h("div", { class: "encabezado" }, h("h1", {}, `${c.a.nombre} y ${c.b.nombre}`)),
     h("div", { class: "leyenda" }, quien(c.a, "serie-1"), quien(c.b, "serie-2")),
-    c.parecido !== null && h("p", {}, `Parecido de estilo: ${c.parecido} de 100.`),
+    c.parecido !== null && h("p", {}, `Parecido en sus números: ${c.parecido} de 100.`),
     !c.mismoPuesto && h("p", { class: "aviso" }, "Juegan en puestos distintos: cada barra los mide contra los de su propio puesto."),
-    c.a.ambito !== c.b.ambito && h("p", { class: "aviso" }, "Son de ámbitos distintos: cada barra los mide contra los de su propio ámbito."),
+    c.a.ambito !== c.b.ambito && h("p", { class: "aviso" }, "Son de torneos distintos: cada barra los mide contra los de su propio torneo."),
     c.metricas.map(({ a, b }) => h("div", { class: "par" }, h("h3", {}, a.nombre),
       [[a, "serie-1"], [b, "serie-2"]].map(([m, serie]) => h("div", { class: "barra" }, pista(m, serie),
         h("span", { class: "numero" }, m.percentil ?? "–"), h("span", { class: "valor tenue numero" }, conValor(m)))))),
@@ -223,7 +230,6 @@ async function cargarOpciones() {
   llenar("ambito", Object.entries(o.ambitos));
   llenar("metricas", Object.entries(o.metricas));
   llenar("nacionalidades", o.nacionalidades.map((n) => [n, n]));
-  $("#filtro-edad").hidden = !o.hayEdades;
 }
 
 let cargando = false;
@@ -237,10 +243,11 @@ async function vigilarEstado() {
       $("#estado").replaceChildren(`${e.texto || "Preparando"}${e.total ? ` ${e.hechos} de ${e.total}` : ""}.${primera}`,
         e.total ? h("progress", { max: e.total, value: e.hechos }) : "");
     } else {
-      const fecha = e.actualizado && new Date(e.actualizado).toLocaleDateString("es-AR");
+      const revision = e.actualizado && new Date(e.actualizado).toLocaleDateString("es-AR");
+      const ultimo = e.ultimoPartido && e.ultimoPartido.split("-").reverse().join("/");
       $("#estado").textContent = e.errores.length
         ? "Faltó actualizar una parte de los datos. Se reintenta solo en una hora."
-        : fecha ? `Datos al día. Última revisión: ${fecha}` : "";
+        : ultimo ? `Partidos hasta el ${ultimo}. Última revisión: ${revision}` : "";
       if (cargando) { await cargarOpciones(); navegar(); }
     }
     cargando = e.activa;

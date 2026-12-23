@@ -15,7 +15,8 @@
 body { margin: 0; background: var(--fondo); color: var(--tinta); font: 16px/1.5 system-ui, sans-serif; }
 header, main, footer { max-width: 1040px; margin: 0 auto; padding: 16px 20px; }
 header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap; }
-header p, footer { color: var(--tenue); font-size: 14px; margin: 0; }
+header p, footer { color: var(--tenue); font-size: 14px; }
+header p { margin: 0; }
 main { min-height: 75vh; }
 a { color: inherit; }
 .marca { font-weight: 700; text-decoration: none; }

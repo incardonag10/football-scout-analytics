@@ -18,7 +18,7 @@ ARCHIVOS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javasc
             "/estilo.css": ("estilo.css", "text/css")}
 UNA_HORA = 3600
 LISTAS = {"puestos", "nacionalidades", "metricas"}
-NUMEROS = {"edadMin", "edadMax", "alturaMin", "alturaMax", "minutos"}
+NUMEROS = {"edadMin", "edadMax", "alturaMin", "alturaMax", "valorMax", "minutos"}
 
 
 class Aplicacion:
@@ -33,6 +33,7 @@ class Aplicacion:
             # Se arma completo antes de reemplazar: las búsquedas en curso siguen con el anterior.
             self.indice = Indice(con)
             self.actualizado = leer_ajuste(con, "actualizado")
+            self.ultimo_partido = con.execute("select max(fecha) from partidos").fetchone()[0]
         finally:
             con.close()
 
@@ -60,12 +61,11 @@ class Aplicacion:
         """Devuelve los datos para una ruta de la API, o None si no existe."""
         i = self.indice
         if ruta == "/api/estado":
-            return {**self.carga, "actualizado": self.actualizado, "campanas": len(i.campanas)}
+            return {**self.carga, "actualizado": self.actualizado, "ultimoPartido": self.ultimo_partido, "campanas": len(i.campanas)}
         if ruta == "/api/opciones":
-            return {"puestos": PUESTOS, "ambitos": {k: v["nombre"] for k, v in AMBITOS.items()},
+            return {"puestos": PUESTOS, "ambitos": AMBITOS,
                     "nacionalidades": i.nacionalidades,
-                    "metricas": {k: v[0] for k, v in METRICAS.items()},
-                    "hayEdades": any(c["edad"] is not None for c in i.campanas.values())}
+                    "metricas": {k: v[0] for k, v in METRICAS.items()}}
         if ruta == "/api/buscar":
             filtros = {k: v.split(",") if k in LISTAS else float(v) if k in NUMEROS else v
                        for k, v in p.items() if k in buscador.FILTROS and v}

@@ -1,4 +1,6 @@
+import csv
 import gzip
+import io
 import json
 import threading
 import unittest
@@ -6,7 +8,7 @@ import urllib.error
 import urllib.request
 from unittest import mock
 
-from scout import buscador, carga, perfiles
+from scout import buscador, carga, transfermarkt
 from scout.base import abrir, leer_ajuste
 from scout.config import CONTADORES
 from scout.consulta import interpretar
@@ -106,8 +108,8 @@ PLANTEL = [
 
 def base_de_prueba(ruta=":memory:"):
     con = abrir(ruta)
-    datos = {"nombre": "La Liga", "pais": "España", "temporada": "2015/16", "ambito": "ligas"}
-    temporada = carga._registrar_competicion(con, (11, 27), datos)
+    datos = {"nombre": "Copa América", "pais": None, "temporada": "2024", "ambito": "selecciones"}
+    temporada = carga._registrar_competicion(con, (223, 282), datos)
     for n in range(12):
         filas = PLANTEL + ([fila(99, "Pocos Minutos", recuperaciones=50)] if n == 0 else [])
         carga.guardar_partido(con, temporada, partido(n), filas)
@@ -155,13 +157,13 @@ class Busqueda(unittest.TestCase):
         self.assertEqual(self.nombres("mediocentro francés"), ["N'Golo Kanté"])
 
     def test_ficha_y_comparacion(self):
-        f = buscador.ficha(self.i, "1-ligas")
+        f = buscador.ficha(self.i, "1-selecciones")
         self.assertEqual((f["minutos"], f["partidos"]), (1080, 12))
         self.assertTrue(f["parecidos"])
         self.assertIsNone(buscador.ficha(self.i, "nada"))
-        self.assertIsNone(buscador.comparar(self.i, "1-ligas", None))
-        self.assertIsNone(buscador.comparar(self.i, "1-ligas", "7-ligas")["parecido"])
-        self.assertEqual(buscador.ficha(self.i, "99-ligas")["claves"][0]["percentil"], None)
+        self.assertIsNone(buscador.comparar(self.i, "1-selecciones", None))
+        self.assertIsNone(buscador.comparar(self.i, "1-selecciones", "7-selecciones")["parecido"])
+        self.assertEqual(buscador.ficha(self.i, "99-selecciones")["claves"][0]["percentil"], None)
 
 
 class Interpretacion(unittest.TestCase):
@@ -180,8 +182,11 @@ class Interpretacion(unittest.TestCase):
             "mediocampista defensivo": {"puestos": ["mediocentro"], "metricas": []},
             "central fuerte de arriba y con buen pie": {"metricas": ["aereos", "volumenAereo", "precisionPase"]},
             "volante con recuperasiones": {"metricas": ["recuperaciones"]},
-            "extremo de la Premier League": {"competicion": "Premier League"},
-            "enganche brasileño del mundial": {"nacionalidades": ["Brasil"], "competicion": "Mundial"},
+            "extremo de la liga argentina": {"ambito": "argentina", "nacionalidades": []},
+            "enganche uruguayo del Brasileirão": {"nacionalidades": ["Uruguay"], "ambito": "brasil"},
+            "delantero hasta 3 millones": {"valorMax": 3e6, "edadMax": None},
+            "lateral de menos de 500 mil euros": {"valorMax": 5e5, "edadMax": None},
+            "delantero con goles y asistencias": {"metricas": ["participacion"]},
         }
         for texto, esperado in casos.items():
             with self.subTest(texto):
@@ -196,57 +201,147 @@ class Interpretacion(unittest.TestCase):
         self.assertEqual((r["metricas"], r["noEntendido"]), ([], ["sin goles"]))
 
 
+JUEGO = {"game_id": "10", "competition_id": "ARG1", "season": "2025", "date": "2026-02-01", "home_club_id": "1",
+         "away_club_id": "2", "home_club_goals": "2", "away_club_goals": "1", "home_club_name": "Boca", "away_club_name": "River"}
+
+
+def en_lista(id_, club, tipo="starting_lineup", puesto="Centre-Back"):
+    return {"game_id": "10", "player_id": str(id_), "club_id": str(club), "player_name": f"J{id_}", "type": tipo,
+            "position": puesto}
+
+
+def suceso(tipo, minuto, id_, club, detalle="", entra="", asiste=""):
+    return {"game_id": "10", "type": tipo, "minute": str(minuto), "player_id": str(id_), "club_id": str(club),
+            "description": detalle, "player_in_id": entra, "player_assist_id": asiste}
+
+
+def perfil(id_, nombre, pais="Argentina", nacio="1990-05-01", posicion="Midfield"):
+    return {"player_id": str(id_), "name": nombre, "country_of_citizenship": pais, "date_of_birth": nacio + " 00:00:00",
+            "height_in_cm": "180", "position": posicion, "sub_position": "Central Midfield", "foot": "left",
+            "market_value_in_eur": "2000000", "contract_expiration_date": "2026-12-31 00:00:00"}
+
+
+FORMACION = [en_lista(1, 1), en_lista(2, 1, "substitutes", "Defender"), en_lista(3, 1), en_lista(4, 2),
+             en_lista(5, 2, puesto="Goalkeeper"), en_lista(6, 2, "substitutes")]
+SUCESOS = [suceso("Goals", 20, 1, 1, ", Penalty, 1. Goal of the Season"),
+           suceso("Goals", 50, 3, 1, ", Header", asiste="1"),
+           suceso("Substitutions", 60, 1, 1, ", Tactical", entra="2"),
+           suceso("Cards", 70, 4, 2, "Second yellow  , Foul"),
+           suceso("Goals", 80, 3, 2, ", Own-goal")]
+
+
+class Sudamerica(unittest.TestCase):
+    def test_minutos_goles_y_goles_en_contra(self):
+        filas = {f["nombre"]: f for f in transfermarkt.extraer(JUEGO, FORMACION, SUCESOS, {"2": "central"})}
+        self.assertEqual({n: f["minutosJugados"] for n, f in filas.items()},
+                         {"J1": 60, "J2": 30, "J3": 90, "J4": 70, "J5": 90})
+        self.assertEqual([filas["J1"][k] for k in ("goles", "golesSinPenal", "asistencias")], [1, 0, 1])
+        self.assertEqual(filas["J3"]["goles"], 1)  # el gol en contra no se le suma
+        self.assertEqual({n: f["golesRecibidos"] for n, f in filas.items()},
+                         {"J1": 0, "J2": 1, "J3": 1, "J4": 2, "J5": 2})
+        self.assertEqual((filas["J1"]["vallasInvictas"], filas["J5"]["vallasInvictas"]), (1, 0))
+        self.assertEqual((filas["J4"]["rojas"], filas["J4"]["amarillas"]), (1, 0))
+        self.assertIsNone(filas["J1"]["pasesIntentados"])
+
+    def test_elige_la_ultima_temporada_con_suficientes_partidos(self):
+        def temporada(nombre, anio, n):
+            return [{**JUEGO, "game_id": f"{nombre}{i}", "season": nombre, "date": f"{anio}-03-01"} for i in range(n)]
+        elegidos = transfermarkt.ultimas_temporadas(temporada("a", 2024, 200) + temporada("b", 2025, 150)
+                                                    + temporada("c", 2026, 20))
+        self.assertEqual({p["season"] for p in elegidos.values()}, {"b"})
+        self.assertEqual(transfermarkt.periodo(["2026-01-22", "2026-05-05"]), "ene–may 2026")
+        self.assertEqual(transfermarkt.periodo(["2025-07-12", "2026-05-05"]), "jul 2025–may 2026")
+
+    def test_solo_cruza_si_hay_un_unico_candidato(self):
+        con = base_de_prueba()
+        transfermarkt.guardar(con, {}, {}, [
+            perfil("1", "N'Golo Kanté", "France", "1991-03-29"),
+            perfil("2", "Diestro Medio"), perfil("3", "Diestro Medio", nacio="1988-01-01"),
+            perfil("4", "Zurdo Quitador", "Spain"), perfil("5", "Goleador Nato", nacio="2010-01-01"),
+            perfil("6", "Sergio Ramos", posicion="Goalkeeper")], {}, {})
+        c = {x["nombre"]: x for x in Indice(con).campanas.values()}
+        self.assertEqual([c["N'Golo Kanté"][k] for k in ("edad", "estatura", "pierna", "valorMercado", "finContrato")],
+                         [24, 1.8, "izquierda", 2000000, "2026-12-31"])
+        self.assertEqual([n for n, x in c.items() if x["edad"]], ["N'Golo Kanté"])
+
+
+class Fuentes(unittest.TestCase):
+    """Convivencia de una liga (datos básicos) con la Copa América (completos)."""
+
+    @classmethod
+    def setUpClass(cls):
+        con = base_de_prueba()
+        juegos = {str(n): {**JUEGO, "game_id": str(n)} for n in range(12)}
+        transfermarkt.guardar(con, juegos, {"1": "Boca Juniors", "2": "River Plate"},
+                              [perfil(1, "Diestro Medio"), perfil(3, "Otro Central")],
+                              dict.fromkeys(juegos, SUCESOS), dict.fromkeys(juegos, FORMACION))
+        cls.i = Indice(con)
+
+    def test_misma_persona_en_las_dos_fuentes(self):
+        f = buscador.ficha(self.i, buscador.sugerencias(self.i, "diestro medio")[0]["id"])
+        self.assertEqual(len(f["otrasCampanas"]), 1)
+
+    def test_metrica_que_la_liga_no_mide_se_avisa(self):
+        r = buscador.buscar(self.i, "central con recuperaciones")
+        self.assertEqual({x["ambito"] for x in r["resultados"]}, {"selecciones"})
+        self.assertEqual(r["sinMetrica"], [{"metrica": "recuperaciones", "ambitos": ["Liga Profesional (Argentina)"]}])
+
+    def test_parecidos_no_mezcla_fuentes(self):
+        liga = next(c["id"] for c in self.i.campanas.values() if c["nombre"] == "Otro Central")
+        self.assertEqual({p["ambito"] for p in buscador.parecidos(self.i, liga)}, {"argentina"})
+        self.assertIsNone(buscador.comparar(self.i, liga, "7-selecciones")["parecido"])
+
+    def test_filtro_de_valor_y_equipo(self):
+        r = buscador.buscar(self.i, "central de Boca hasta 1 millon")
+        self.assertEqual((r["total"], r["noEntendido"]), (0, []))
+        self.assertEqual(buscador.buscar(self.i, "central de Boca hasta 2 millones")["total"], 2)
+
+
 class Carga(unittest.TestCase):
-    COMPETICION = {(11, 27): {"nombre": "La Liga", "pais": "España", "temporada": "2015/16", "ambito": "ligas"}}
+    COMPETICION = {(223, 282): {"nombre": "Copa América", "pais": None, "temporada": "2024", "ambito": "selecciones"}}
 
-    def correr(self, con, partidos, falla=()):
-        pedidos = []
+    def correr(self, con, partidos, falla=(), publicacion="p1"):
+        bajados = []
 
-        def bajar(url, intentos=4):
-            pedidos.append(url)
+        def bajar(url):
             if "/matches/" in url:
                 return json.dumps(partidos).encode()
             if any(f"/{f}.json" in url for f in falla):
                 raise urllib.error.URLError("sin red")
             if "/events/" in url:
                 return json.dumps([evento("Half End", periodo=2)]).encode()
-            if "/lineups/" in url:
-                return json.dumps([{"team_id": 1, "lineup": [jugador(1, "Uno", tramo(14))]}]).encode()
-            return gzip.compress(b"player_id,name,date_of_birth\n")
-        with mock.patch.object(carga, "descargar", bajar):
-            return carga.actualizar(con, competiciones=self.COMPETICION), pedidos
+            return json.dumps([{"team_id": 1, "lineup": [jugador(1, "Uno", tramo(14))]}]).encode()
+
+        def bajar_en(url, archivo):
+            nombre = url.split("/")[-1].split(".")[0]
+            bajados.append(nombre)
+            filas = {"games": [{**JUEGO, "game_id": str(n)} for n in range(100)],
+                     "clubs": [{"club_id": "1", "name": "Boca"}], "players": [perfil(1, "Uno")],
+                     "game_events": SUCESOS, "game_lineups": FORMACION}[nombre]
+            texto = io.StringIO()
+            w = csv.DictWriter(texto, filas[0].keys())
+            w.writeheader()
+            w.writerows(filas)
+            archivo.write(gzip.compress(texto.getvalue().encode()))
+
+        with mock.patch.object(carga, "descargar", bajar), mock.patch.object(carga, "descargar_en", bajar_en), \
+                mock.patch.object(carga, "encabezados", lambda url: {"ETag": publicacion}):
+            return carga.actualizar(con, competiciones=self.COMPETICION), bajados
 
     def test_incremental_retoma_y_corrige(self):
         con = abrir(":memory:")
         r, _ = self.correr(con, [partido(1), partido(2)], falla=(2,))
-        self.assertEqual((r["partidos"], len(r["errores"])), (1, 1))
+        self.assertEqual((r["partidos"], len(r["errores"])), (2, 1))  # uno de copa y uno de liga
         self.assertTrue(carga.esta_vencida(con))
         r, _ = self.correr(con, [partido(1), partido(2)])
-        self.assertEqual((r["partidos"], r["errores"]), (1, []))
+        self.assertEqual(r["errores"], [])
         self.assertFalse(carga.esta_vencida(con))
-        r, _ = self.correr(con, [partido(1, "v2"), partido(2)])
-        self.assertEqual(r["partidos"], 1)
-        self.assertEqual(con.execute("select count(*) from estadisticas_jugador_partido").fetchone()[0], 2)
+        r, bajados = self.correr(con, [partido(1), partido(2)])
+        self.assertEqual((r["partidos"], bajados), (0, []))
+        r, bajados = self.correr(con, [partido(1), partido(2)], publicacion="p2")
+        self.assertEqual((r["partidos"], len(bajados)), (1, 5))
+        self.assertEqual(con.execute("select count(*) from partidos").fetchone()[0], 3)
         self.assertIsNotNone(leer_ajuste(con, "actualizado"))
-
-
-class Perfiles(unittest.TestCase):
-    def tm(self, id_, nombre, pais="Argentina", nacio="1990-05-01", posicion="Midfield"):
-        return {"player_id": id_, "name": nombre, "country_of_citizenship": pais, "date_of_birth": nacio,
-                "height_in_cm": "180", "position": posicion}
-
-    def test_solo_cruza_si_hay_un_unico_candidato(self):
-        con = base_de_prueba()
-        n = perfiles.enriquecer(con, [
-            self.tm("a", "N’Golo Kanté".replace("’", "'"), "France", "1991-03-29"),
-            self.tm("b", "Diestro Medio"), self.tm("c", "Diestro Medio", nacio="1988-01-01"),
-            self.tm("d", "Zurdo Quitador", "Spain"),
-            self.tm("e", "Goleador Nato", nacio="2010-01-01"),
-            self.tm("f", "Sergio Ramos", posicion="Goalkeeper")])
-        self.assertEqual(n, 1)
-        c = Indice(con).campanas
-        self.assertEqual((c["1-ligas"]["edad"], c["1-ligas"]["estatura"]), (24, 1.8))
-        self.assertTrue(all(c[f"{i}-ligas"]["edad"] is None for i in range(2, 9)))
 
 
 class Varios(unittest.TestCase):

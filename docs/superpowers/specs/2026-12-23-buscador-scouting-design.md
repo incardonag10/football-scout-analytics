@@ -13,17 +13,22 @@
 IA paga, cuentas de usuario, publicación en internet, jugadores inventados mezclados con los reales.
 
 ## Datos
-- **StatsBomb Open Data:** La Liga, Premier, Serie A y Ligue 1 2015/16; Mundial 2022, Euro 2024, Copa América 2024. No trae edad ni altura; la pierna hábil se deduce de los pases.
-- **Transfermarkt (conjunto público):** nacimiento y altura, solo si nombre y nacionalidad dan un único candidato. Si no, "sin dato".
-- Los datos descargados no se suben al repo. La página cita a StatsBomb.
+Giovanni cambió el foco el 2026-12-23: fútbol sudamericano y temporada actual. Las ligas europeas quedaron afuera.
+
+- **Transfermarkt (conjunto público, gratis):** Liga Profesional ene–may 2026, Brasileirão ene–jun 2026, Liga colombiana jul–nov 2025. Formaciones, goles, asistencias, cambios y tarjetas; pierna, nacimiento, altura, contrato y valor de mercado. No trae pases, duelos ni recuperaciones. La fuente está en pausa desde julio de 2026; si vuelve, el programa toma sola la temporada nueva.
+- **StatsBomb Open Data:** Copa América 2024, con estadísticas completas.
+- Los datos descargados no se suben al repo. La página cita las dos fuentes.
 
 ## Enfoques considerados
-1. **StatsBomb + SQLite + Python (elegido):** métricas ricas, sin servidor de base de datos. Contra: ligas de 2015/16.
-2. Transfermarkt: jugadores actuales, pero sin pases ni duelos.
-3. Mantener MySQL para la app: obliga a instalar y configurar un servidor.
+1. **Transfermarkt + SQLite + Python (elegido):** temporada 2026 sin pagar. Contra: pocas métricas para defensores y mediocampistas.
+2. API-Football: plan pago para la temporada actual, con pases y duelos. Queda como ampliación posible.
+3. StatsBomb solo: métricas ricas, pero sin ligas sudamericanas.
+4. Copiar datos de FBref o Sofascore: frágil y dependiente de sus condiciones de uso.
 
 ## Decisiones de construcción
 - Solo biblioteca estándar de Python (3.10+): no hay nada que instalar.
-- Se compara por "campaña" = jugador + ámbito (ligas 2015/16, o selecciones 2022–24), para no mezclar contextos. Mínimos: 900 y 270 minutos.
+- Se compara por "campaña" = jugador + torneo, dentro del mismo puesto. Mínimo: 30 % de los minutos posibles y nunca menos de 270.
 - Las tasas se acercan al promedio del puesto cuando hay pocos minutos, para que una muestra chica no domine.
-- Las palabras que el buscador no entiende se muestran; nunca se ignoran en silencio.
+- Dos campañas se comparan por estilo solo si sus fuentes miden lo mismo.
+- Las dos fuentes se cruzan solo con un candidato único por nombre, nacionalidad, edad posible y puesto.
+- Lo que no se entiende, o lo que una liga no mide, se avisa; nunca se ignora en silencio.

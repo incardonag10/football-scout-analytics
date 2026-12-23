@@ -27,16 +27,17 @@ _MUCHO = r"(?:(?:muy|much[oa]s?|gran(?:des)?|buen(?:[oa]s?)?|alt[oa]s?|mas|mejor
 _METRICAS = [
     (r"(?:poc[oa]s|menos) (?:pelotas perdidas|perdidas)|(?:que )?(?:no|casi no) pierd[ae]n?(?: (?:la|el|las))?(?: (?:pelotas?|balon))?"
      r"|segur[oa]s? con (?:la pelota|el balon)", ["perdidas"]),
-    (r"(?:poc[oa]s|menos) goles recibidos|(?:que )?recib[ae]n? pocos goles|vallas? invictas?", ["golesRecibidos"]),
+    (r"(?:poc[oa]s|menos) goles recibidos|(?:que )?recib[ae]n? pocos goles|(?:poc[oa]s|menos) goles en contra", ["golesRecibidos"]),
+    (r"(?:poc[oa]s|menos) tarjetas|disciplinad[oa]s?", ["tarjetas"]),
     (r"(?:duelos |juego |balon |pelota )?aere[oa]s?(?: ganad[oa]s)?|cabezazos?|cabecead?or(?:es|a)?|de cabeza|(?:de|por) arriba|en las alturas",
      ["aereos", "volumenAereo"]),
     (r"(?:precision|seguridad)(?: (?:de|en los|en el|en|al))?(?: (?:pases?|pasar))|precis[oa]s?|buen pie|pases completados",
      ["precisionPase"]),
     (r"pases? progresivos?|pases? (?:hacia adelante|filtrados?|verticales|vertical)|salida(?: limpia)?(?: (?:desde el fondo|con pelota))?",
      ["pasesProgresivos"]),
-    (r"pases? claves?|ocasiones(?: creadas)?|vision(?: de juego)?|creativ[oa]s?|cread?or(?:es)? de juego|generador(?:es)?",
+    (r"pases? claves?|ocasiones(?: creadas)?|vision(?: de juego)?",
      ["pasesClave"]),
-    (r"asistencias?|asistidor(?:es|a)?|asist[ae]n?", ["asistencias"]),
+    (r"creativ[oa]s?|cread?or(?:es)? de juego|generador(?:es)?|asistencias?|asistidor(?:es|a)?|asist[ae]n?", ["asistencias"]),
     (r"centros|centrador(?:es)?", ["centros"]),
     (r"conducciones(?: progresivas)?|conduccion|conductor(?:es)?|conduzcan?|traslados?", ["conducciones"]),
     (r"regates?|regateador(?:es|a)?|gambetas?|gambetead?or(?:es|a)?|gambete[ae]n?|encarador(?:es|a)?|desequilibrio|desequilibrantes?|uno contra uno",
@@ -51,16 +52,19 @@ _METRICAS = [
     (r"presion(?:es)?(?: alta)?|presion[ae]n?|intens[oa]s?|intensidad", ["presiones"]),
     (r"xg|peligros[oa]s?|peligro|ocasiones de gol|llegada al gol", ["xg"]),
     (r"en el area|(?:toques|recepciones) en el area|presencia en el area", ["recepcionesArea"]),
-    (r"goles|gol|goleador(?:es|a)?|definicion|definidor(?:es)?|finalizador(?:es)?", ["goles", "xg"]),
+    (r"goles|gol|goleador(?:es|a)?|definicion|definidor(?:es)?|finalizador(?:es)?", ["goles"]),
     (r"tiros?|remates?|disparos?|rematador(?:es)?", ["tiros"]),
+    (r"vallas?(?: invictas?)?|arcos? en cero", ["vallas"]),
+    (r"continuidad|titular(?:es)?|regularidad|que jueguen? siempre", ["continuidad"]),
+    (r"goles y asistencias|participacion(?:es)? en goles|desequilibrio ofensivo", ["participacion"]),
     (r"atajadas|atajador(?:es)?|ataj[ae]n?|paradas|reflejos", ["atajadas"]),
     (r"salidas del arco|que salga del arco", ["salidas"]),
     (r"pases", ["volumenPase"]),
     (r"defensiv[oa]s?|que defiendan?|marca", ["duelos", "intercepciones", "recuperaciones"]),
-    (r"ofensiv[oa]s?|que ataquen?", ["xg", "pasesClave", "conducciones"]),
+    (r"ofensiv[oa]s?|que ataquen?", ["participacion"]),
 ]
-# La salida del arquero va antes que la "salida" con pelota.
-_METRICAS.sort(key=lambda m: m[1] != ["salidas"])
+# Van antes las frases que contienen a otras: "salidas del arco", "goles y asistencias".
+_METRICAS.sort(key=lambda m: m[1] not in (["salidas"], ["participacion"]))
 
 # "más de 10 goles": palabra -> total de la campaña.
 _TOTALES = {
@@ -69,11 +73,11 @@ _TOTALES = {
     "intercepciones": "intercepciones", "atajadas": "atajadas", "minutos": "minutos", "partidos": "partidos",
 }
 
-_COMPETICIONES = [
-    (r"la liga|liga espanola", "La Liga"), (r"premier(?: league)?|liga inglesa", "Premier League"),
-    (r"serie a|calcio|liga italiana", "Serie A"), (r"ligue 1|ligue one|liga francesa", "Ligue 1"),
-    (r"copa america", "Copa América"), (r"eurocopa|euro", "Eurocopa"),
-    (r"mundial(?: de qatar)?|copa del mundo", "Mundial"),
+_AMBITOS = [
+    (r"(?:liga|futbol|torneo) argentin[oa]|liga profesional", "argentina"),
+    (r"brasileirao|(?:liga|futbol|torneo) brasile[nr][oa]|serie a", "brasil"),
+    (r"(?:liga|futbol|torneo) colombian[oa]|liga betplay", "colombia"),
+    (r"copa america|seleccion(?:es)?", "selecciones"),
 ]
 
 _RELLENO = set("""a al algun alguna alguno anos año ano aporte bueno buena buenos buenas busca buscame buscando
@@ -82,13 +86,13 @@ futbolistas gane ganen gran haga hagan hay jugador jugadora jugadores jueguen ju
 llegue mas me mejor mejores mostrame mucha muchas mucho muchos muy necesito o para pelota pelotas pie pierna por
 porfa favor que queremos quien quienes quiero sea sean ser su sus tenga tengan tener tiene tipo todo todos top
 pero ademas tambien aunque bien e u si no cada partido
-un una unas uno unos y ya edad altura alto alta altos altas joven jovenes""".split())
+un una unas uno unos y ya edad altura clubes club ligas sudamerica sudamericano sudamericanos sudamericana alto alta altos altas joven jovenes""".split())
 
 _VOCABULARIO = """mediocentro mediocampista volante enganche delantero centrodelantero extremo lateral central
 defensor arquero portero carrilero zaguero zurdo diestro ambidiestro recuperaciones recuperador intercepciones
 asistencias regates gambeta goleador goles despejes bloqueos presion duelos aereos precision atajadas centros
 conducciones creativo rematador remates definicion entradas quites minutos partidos progresivos parecido similar
-selecciones mundial eurocopa premier desequilibrante anticipo""".split()
+argentino brasileno colombiano uruguayo paraguayo titular desequilibrante anticipo""".split()
 
 _NUMERO = r"(\d+(?:[.,]\d+)?)"
 
@@ -120,9 +124,9 @@ def _altura(texto):
 
 def interpretar(texto, indice):
     """Devuelve filtros, métricas pedidas, jugador de referencia y lo que no se entendió."""
-    r = {"puestos": [], "pierna": None, "ambito": None, "competicion": None, "nacionalidades": [],
+    r = {"puestos": [], "pierna": None, "ambito": None, "nacionalidades": [],
          "equipo": None, "nombre": None, "edadMin": None, "edadMax": None, "alturaMin": None,
-         "alturaMax": None, "minimos": {}, "metricas": [], "parecidoA": None, "noEntendido": []}
+         "alturaMax": None, "valorMax": None, "minimos": {}, "metricas": [], "parecidoA": None, "noEntendido": []}
     normal = re.sub(r"(?<!\d)[.,]|[.,](?!\d)", " ", normalizar(texto))
     t = _Texto(" ".join(normal.split()))
     _leer(t, r, indice)
@@ -160,6 +164,10 @@ def _leer(t, r, indice):
     if m := t.sacar(rf"(?:menos de|menor(?:es)? (?:de|a)|maximo|hasta|abajo de) {metros}"):
         r["alturaMax"] = _altura(m[1])
 
+    if m := t.sacar(rf"(?:que )?(?:valgan? |cuesten? |de |valor )?(?:hasta|menos de|menor a|maximo|por) {_NUMERO} (millon(?:es)?|mil|palos)"
+                    r"(?: de)?(?: euros?)?"):
+        r["valorMax"] = _numero(m[1]) * (1_000 if m[2] == "mil" else 1_000_000)
+
     for palabra in sorted(_TOTALES, key=len, reverse=True):
         if m := t.sacar(rf"(?:con )?(mas de|al menos|minimo|como minimo|desde) (\d+) {palabra}"):
             r["minimos"][_TOTALES[palabra]] = int(m[2]) + (m[1] == "mas de")
@@ -177,14 +185,10 @@ def _leer(t, r, indice):
     if t.sacar(r"joven(?:es)?|juveniles|juvenil|promesas?") and r["edadMax"] is None:
         r["edadMax"] = 23
 
-    for patron, nombre in _COMPETICIONES:
+    for patron, ambito in _AMBITOS:
         if t.sacar(patron):
-            r["competicion"] = nombre
+            r["ambito"] = ambito
             break
-    if t.sacar(r"seleccion(?:es)?"):
-        r["ambito"] = "selecciones"
-    elif t.sacar(r"ligas|clubes"):
-        r["ambito"] = "ligas"
 
     if t.sacar(r"zurd[oa]s?|izquierd[oa]s?|(?:pierna|pie) izquierd[oa]"):
         r["pierna"] = "izquierda"
@@ -195,7 +199,7 @@ def _leer(t, r, indice):
 
     # Un rasgo negado que no sabemos puntuar se informa en vez de leerse al revés.
     for patron, metricas in _METRICAS:
-        inversa = metricas in (["perdidas"], ["golesRecibidos"])
+        inversa = metricas in (["perdidas"], ["golesRecibidos"], ["tarjetas"])
         if not inversa and (m := t.sacar(rf"(?:sin|no|poc[oa]s?|menos|que no)(?: teng[ae]n?| hag[ae]n?)? {_MUCHO}(?:{patron})")):
             r["noEntendido"].append(m[0])
 

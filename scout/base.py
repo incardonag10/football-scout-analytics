@@ -16,7 +16,11 @@ create table if not exists jugadores (
     nombreCompleto text not null,
     nacionalidad text,
     fechaNacimiento text,
-    estatura real
+    estatura real,
+    piernaHabil text,
+    valorMercado integer,
+    finContrato text,
+    idTransfermarkt integer
 );
 create table if not exists competiciones (
     idCompeticion integer primary key,
@@ -46,8 +50,8 @@ create table if not exists estadisticas_jugador_partido (
     idEquipo integer not null references equipos(idEquipo),
     puesto text not null,
     minutosJugados integer not null check (minutosJugados > 0),
-    xg real not null,
-    {", ".join(c + " integer not null" for c in CONTADORES)},
+    xg real,
+    {", ".join(c + " integer" for c in CONTADORES)},
     check (pasesIntentados >= pasesCompletados),
     check (duelosDisputados >= duelosGanados),
     primary key (idPartido, idJugador)

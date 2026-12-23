@@ -5,25 +5,29 @@ from pathlib import Path
 RAIZ = Path(__file__).resolve().parent.parent
 RUTA_BASE = Path(os.environ.get("SCOUT_BASE", RAIZ / "datos" / "scout.db"))
 STATSBOMB = "https://raw.githubusercontent.com/statsbomb/open-data/master/data"
-TRANSFERMARKT = "https://pub-e682421888d945d684bcae8890b0ec20.r2.dev/data/players.csv.gz"
+TRANSFERMARKT = "https://pub-e682421888d945d684bcae8890b0ec20.r2.dev/data"
 DIAS_ENTRE_ACTUALIZACIONES = 7
 
-# (idCompeticion, idTemporada) de StatsBomb -> datos propios.
-# Para sumar otra competición alcanza con agregar una línea.
+# Ligas de Transfermarkt. Se usa sola la temporada más nueva con suficientes partidos.
+# Para sumar otra alcanza con agregar una línea y su ámbito.
+LIGAS = {
+    "ARG1": dict(id=1, nombre="Liga Profesional", pais="Argentina", ambito="argentina"),
+    "BRA1": dict(id=2, nombre="Brasileirão", pais="Brasil", ambito="brasil"),
+    "COL1": dict(id=3, nombre="Liga colombiana", pais="Colombia", ambito="colombia"),
+}
+PARTIDOS_MINIMOS_TEMPORADA = 100
+
+# (idCompeticion, idTemporada) de StatsBomb, con estadísticas completas.
 COMPETICIONES = {
-    (11, 27): dict(nombre="La Liga", pais="España", temporada="2015/16", ambito="ligas"),
-    (2, 27): dict(nombre="Premier League", pais="Inglaterra", temporada="2015/16", ambito="ligas"),
-    (12, 27): dict(nombre="Serie A", pais="Italia", temporada="2015/16", ambito="ligas"),
-    (7, 27): dict(nombre="Ligue 1", pais="Francia", temporada="2015/16", ambito="ligas"),
-    (43, 106): dict(nombre="Mundial", pais=None, temporada="2022", ambito="selecciones"),
-    (55, 282): dict(nombre="Eurocopa", pais=None, temporada="2024", ambito="selecciones"),
     (223, 282): dict(nombre="Copa América", pais=None, temporada="2024", ambito="selecciones"),
 }
 
-AMBITOS = {
-    "ligas": dict(nombre="Ligas 2015/16", minutos=900),
-    "selecciones": dict(nombre="Selecciones 2022–24", minutos=270),
-}
+# Cada jugador se compara con los de su puesto dentro de su ámbito.
+AMBITOS = {"argentina": "Liga Profesional (Argentina)", "brasil": "Brasileirão (Brasil)",
+           "colombia": "Liga colombiana", "selecciones": "Copa América 2024"}
+# Para ser evaluado hay que jugar esta parte de los minutos posibles, y nunca menos de tres partidos.
+PARTE_MINIMA = 0.3
+MINUTOS_MINIMOS = 270
 
 # Puesto según el id de posición de StatsBomb.
 PUESTO_POR_ID = {1: "arquero"}
@@ -34,13 +38,21 @@ PUESTO_POR_ID.update(dict.fromkeys((18, 19, 20, 25), "enganche"))
 PUESTO_POR_ID.update(dict.fromkeys((12, 16, 17, 21), "extremo"))
 PUESTO_POR_ID.update(dict.fromkeys((22, 23, 24), "delantero"))
 
+PUESTO_TRANSFERMARKT = {
+    "Goalkeeper": "arquero", "Centre-Back": "central", "Left-Back": "lateral", "Right-Back": "lateral",
+    "Defensive Midfield": "mediocentro", "Central Midfield": "mediocentro",
+    "Attacking Midfield": "enganche", "Second Striker": "enganche",
+    "Left Winger": "extremo", "Right Winger": "extremo", "Left Midfield": "extremo",
+    "Right Midfield": "extremo", "Centre-Forward": "delantero",
+}
+
 PUESTOS = {
     "arquero": "Arquero", "central": "Defensor central", "lateral": "Lateral",
     "mediocentro": "Mediocentro", "enganche": "Enganche", "extremo": "Extremo",
     "delantero": "Centrodelantero",
 }
 
-# Columnas que se cuentan en cada partido.
+# Columnas que se cuentan en cada partido. Quedan vacías si la fuente no las mide.
 CONTADORES = (
     "goles", "golesSinPenal", "asistencias", "tiros", "pasesClave",
     "pasesIntentados", "pasesCompletados", "pasesProgresivos", "centros",
@@ -49,12 +61,13 @@ CONTADORES = (
     "entradasGanadas", "aereosDisputados", "aereosGanados",
     "duelosDisputados", "duelosGanados", "despejes", "bloqueos", "presiones",
     "perdidas", "faltasRecibidas", "atajadas", "golesRecibidos", "salidas",
-    "pasesDerecha", "pasesIzquierda",
+    "pasesDerecha", "pasesIzquierda", "vallasInvictas", "amarillas", "rojas",
 )
 
 # clave: (nombre visible, numerador, denominador o None si es cada 90', más es mejor)
 METRICAS = {
     "goles": ("Goles sin penales", "golesSinPenal", None, True),
+    "participacion": ("Goles y asistencias", "aportes", None, True),
     "xg": ("Peligro de sus tiros (xG)", "xg", None, True),
     "tiros": ("Tiros", "tiros", None, True),
     "recepcionesArea": ("Recepciones en el área", "recepcionesArea", None, True),
@@ -78,12 +91,17 @@ METRICAS = {
     "presiones": ("Presiones", "presiones", None, True),
     "perdidas": ("Pelotas perdidas", "perdidas", None, False),
     "atajadas": ("Atajadas %", "atajadas", "remates", True),
-    "golesRecibidos": ("Goles recibidos", "golesRecibidos", None, False),
+    "golesRecibidos": ("Goles en contra con él en cancha", "golesRecibidos", None, False),
+    "vallas": ("Vallas invictas %", "vallasInvictas", "partidos", True),
     "salidas": ("Salidas del arco", "salidas", None, True),
+    "tarjetas": ("Tarjetas", "tarjetas", None, False),
+    "continuidad": ("Minutos jugados de su equipo %", "minutos", "minutosEquipo", True),
+    "valor": ("Valor de mercado", "valorMercado", None, True),
 }
 
 # Qué importa en cada puesto cuando la búsqueda no pide nada puntual.
-PESOS = {
+# Con estadísticas completas (StatsBomb):
+PESOS_COMPLETOS = {
     "arquero": dict(atajadas=4, golesRecibidos=2, salidas=1.5, precisionPase=1),
     "central": dict(aereos=2.5, duelos=2, intercepciones=2, recuperaciones=1.5, bloqueos=1,
                     despejes=1, precisionPase=1.5, pasesProgresivos=1.5),
@@ -99,3 +117,16 @@ PESOS = {
     "delantero": dict(goles=2.5, xg=3, recepcionesArea=1.5, tiros=1, asistencias=1, pasesClave=1,
                       volumenAereo=0.75, presiones=0.75),
 }
+
+# Con goles, asistencias, minutos y tarjetas (Transfermarkt). El valor de mercado suple en parte
+# lo que la fuente no mide: resume la opinión de mucha gente, no un rendimiento.
+PESOS_BASICOS = {
+    "arquero": dict(golesRecibidos=3, vallas=1.5, continuidad=2, valor=2.5),
+    "central": dict(golesRecibidos=2.5, continuidad=2, valor=2.5, participacion=0.5, tarjetas=1),
+    "lateral": dict(golesRecibidos=1.5, asistencias=2, goles=0.5, continuidad=2, valor=2.5, tarjetas=0.75),
+    "mediocentro": dict(golesRecibidos=1, participacion=2, continuidad=2, valor=3, tarjetas=0.75),
+    "enganche": dict(asistencias=3, goles=2, continuidad=1, valor=3),
+    "extremo": dict(goles=2.5, asistencias=2.5, continuidad=1, valor=2.5),
+    "delantero": dict(goles=4, asistencias=1, continuidad=1, valor=2.5),
+}
+PESOS = {a: PESOS_COMPLETOS if a == "selecciones" else PESOS_BASICOS for a in AMBITOS}

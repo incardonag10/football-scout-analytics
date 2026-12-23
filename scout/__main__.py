@@ -28,7 +28,7 @@ def main():
 
     if a.orden == "actualizar":
         r = actualizar(abrir(), _progreso)
-        print(f"\nPartidos cargados: {r['partidos']}. Jugadores con edad: {r['perfiles']}.")
+        print(f"\nPartidos cargados: {r['partidos']}.")
         for e in r["errores"]:
             print("  Falló:", e)
         return 1 if r["errores"] else 0

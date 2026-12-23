@@ -4,6 +4,8 @@ from math import hypot
 
 from .config import CONTADORES, PUESTO_POR_ID
 
+NO_MEDIDOS = ("vallasInvictas", "amarillas", "rojas")
+
 DEFINICION_POR_PENALES = 5
 # Reloj (en minutos) en que empieza y termina cada período, sin descuento.
 PERIODOS = {1: (0, 45), 2: (45, 90), 3: (90, 105), 4: (105, 120)}
@@ -65,18 +67,22 @@ def extraer(eventos, alineaciones):
             if not por_puesto:
                 continue
             c = cuenta[j["player_id"]]
-            filas.append({
+            puesto = max(por_puesto, key=por_puesto.get)
+            fila = {
                 "idJugador": j["player_id"],
                 "idEquipo": equipo["team_id"],
                 "nombre": j.get("player_nickname") or j["player_name"],
                 "nombreCompleto": j["player_name"],
                 "nacionalidad": (j.get("country") or {}).get("name"),
-                "puesto": max(por_puesto, key=por_puesto.get),
+                "puesto": puesto,
                 "minutosJugados": max(1, min(PERIODOS[ultimo_periodo][1],
                                              round(sum(por_puesto.values())))),
                 "xg": round(c["xg"], 4),
-                **{k: int(c[k]) for k in CONTADORES},
-            })
+                **{k: None if k in NO_MEDIDOS else int(c[k]) for k in CONTADORES},
+            }
+            if puesto != "arquero":
+                fila["golesRecibidos"] = None
+            filas.append(fila)
     return filas
 
 
