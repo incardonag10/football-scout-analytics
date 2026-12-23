@@ -1,6 +1,5 @@
 """Página web local y actualización automática en segundo plano."""
 import json
-import threading
 import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
