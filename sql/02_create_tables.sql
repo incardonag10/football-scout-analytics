@@ -1,4 +1,3 @@
-create database football_scout_analytics;
 use football_scout_analytics;
 
 -- ===
@@ -21,7 +20,7 @@ create table jugadores (
     apellido varchar(40) not null,
     posicion enum ('arquero', 'defensor', 'mediocampista', 'delantero') not null,
     fechaNacimiento date not null,
-    pais varchar(40) not null,
+    nacionalidad varchar(40) not null,
     piernaHabil enum('derecha', 'izquierda', 'ambas') not null,
     estatura decimal(3,2) not null
 );

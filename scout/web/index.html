@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Buscador de scouting</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<header>
+  <a class="marca" href="#/">Buscador de scouting</a>
+  <p id="estado" role="status"></p>
+</header>
+<main>
+  <section id="vista-busqueda">
+    <form id="busqueda" role="search">
+      <label for="q">¿Qué jugador buscás?</label>
+      <div class="caja">
+        <input id="q" type="search" autocomplete="off" placeholder="mediocampista zurdo con muchas recuperaciones">
+        <button type="submit">Buscar</button>
+      </div>
+      <div id="ejemplos"></div>
+      <div class="filtros">
+        <label>Puesto <select name="puestos"><option value="">Todos</option></select></label>
+        <label>Pierna <select name="pierna"><option value="">Cualquiera</option><option value="izquierda">Zurdo</option><option value="derecha">Diestro</option><option value="ambas">Las dos</option></select></label>
+        <label>Datos <select name="ambito"><option value="">Todos</option></select></label>
+        <label>Nacionalidad <select name="nacionalidades"><option value="">Todas</option></select></label>
+        <label>Que destaque en <select name="metricas"><option value="">Nivel general</option></select></label>
+        <label id="filtro-edad" hidden>Edad máxima <input name="edadMax" type="number" min="15" max="45"></label>
+        <button type="button" id="limpiar">Limpiar</button>
+      </div>
+    </form>
+    <div id="lectura" aria-live="polite"></div>
+    <ol id="resultados"></ol>
+  </section>
+  <section id="vista-detalle" hidden></section>
+</main>
+<aside id="bandeja" hidden></aside>
+<footer>
+  Datos de rendimiento: <a href="https://github.com/statsbomb/open-data">StatsBomb Open Data</a>. Edad y altura: <a href="https://github.com/dcaribou/transfermarkt-datasets">Transfermarkt Datasets</a>.
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
