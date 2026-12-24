@@ -47,6 +47,13 @@ def _minutos(tramo, ultimo_periodo):
     return total
 
 
+def leer_partido(p):
+    return {"id": p["match_id"], "fecha": p["match_date"],
+            "localId": p["home_team"]["home_team_id"], "localNombre": p["home_team"]["home_team_name"],
+            "localGoles": p["home_score"], "visitanteId": p["away_team"]["away_team_id"],
+            "visitanteNombre": p["away_team"]["away_team_name"], "visitanteGoles": p["away_score"]}
+
+
 def extraer(eventos, alineaciones):
     """Una fila por jugador que participó del partido."""
     eventos = [e for e in eventos if e["period"] != DEFINICION_POR_PENALES]
@@ -77,9 +84,11 @@ def extraer(eventos, alineaciones):
                 "puesto": puesto,
                 "minutosJugados": max(1, min(PERIODOS[ultimo_periodo][1],
                                              round(sum(por_puesto.values())))),
+                "titular": int(any(t.get("start_reason") == "Starting XI" for t in j["positions"])),
                 "xg": round(c["xg"], 4),
                 **{k: None if k in NO_MEDIDOS else int(c[k]) for k in CONTADORES},
             }
+            fila["minutosDetalle"] = fila["minutosJugados"]
             if puesto != "arquero":
                 fila["golesRecibidos"] = None
             filas.append(fila)
@@ -116,6 +125,7 @@ def _contar(e, c):
         if detalle["type"]["name"] != "Penalty":
             c["golesSinPenal"] += gol
             c["tiros"] += 1
+            c["tirosAlArco"] += resultado in ("Goal", "Saved", "Saved to Post")
             c["xg"] += detalle.get("statsbomb_xg") or 0
     elif tipo == "Dribble":
         _duelo(c, "regates", resultado == "Complete")
@@ -137,6 +147,8 @@ def _contar(e, c):
         c["presiones"] += 1
     elif tipo in ("Dispossessed", "Miscontrol"):
         c["perdidas"] += 1
+    elif tipo == "Foul Committed":
+        c["faltas"] += 1
     elif tipo == "Foul Won":
         c["faltasRecibidas"] += 1
     elif tipo == "Goal Keeper":

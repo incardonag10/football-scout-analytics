@@ -32,3 +32,12 @@ Giovanni cambió el foco el 2026-12-23: fútbol sudamericano y temporada actual.
 - Dos campañas se comparan por estilo solo si sus fuentes miden lo mismo.
 - Las dos fuentes se cruzan solo con un candidato único por nombre, nacionalidad, edad posible y puesto.
 - Lo que no se entiende, o lo que una liga no mide, se avisa; nunca se ignora en silencio.
+
+## Ampliación del 2026-12-23
+Pedido: mínimo y máximo para cada dato, más ligas y segundas divisiones.
+
+- **ESPN reemplaza a Transfermarkt para los partidos:** cubre 13 torneos de 2026 completos y suma tiros, faltas y atajadas. Transfermarkt queda solo para pierna, valor y contrato.
+- Un partido sin 22 titulares, o cuyos goles no coinciden con el marcador, se descarta. Si es reciente se reintenta durante 14 días.
+- Los ceros de una liga que no mide tiros se guardan como "sin dato".
+- Los rangos valen para cualquier dato. Un jugador sin el dato queda afuera y se avisa cuántos fueron.
+- Uruguay y las demás segundas divisiones quedaron afuera porque la fuente no tiene las formaciones.

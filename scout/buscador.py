@@ -8,18 +8,55 @@ from .texto import clave
 
 # Cuánto pesa lo pedido frente al nivel general en el puesto.
 PARTE_PEDIDA = 0.8
-FILTROS = ("puestos", "pierna", "ambito", "nacionalidades", "equipo", "edadMin",
-           "edadMax", "alturaMin", "alturaMax", "valorMax", "minutos",
-           "metricas")
+FILTROS = ("puestos", "pierna", "ambitos", "nacionalidades", "equipo", "metricas")
+
+# Datos que se pueden acotar además de las métricas: clave -> (nombre, unidad).
+CAMPOS = {
+    "edad": ("Edad", "años"), "valorMercado": ("Valor de mercado", "€"), "estatura": ("Altura", "m"),
+    "general": ("Nivel en su puesto", "de 100"), "minutos": ("Minutos jugados", ""), "partidos": ("Partidos", ""),
+    "titular": ("Partidos de titular", ""), "total.goles": ("Goles", ""), "total.asistencias": ("Asistencias", ""),
+    "total.amarillas": ("Amarillas", ""), "total.rojas": ("Rojas", ""),
+}
+_OTROS_TOTALES = {
+    "total.tiros": "Tiros", "total.tirosAlArco": "Tiros al arco", "total.pasesClave": "Pases clave",
+    "total.regatesCompletados": "Regates", "total.faltas": "Faltas", "total.recuperaciones": "Recuperaciones",
+    "total.intercepciones": "Intercepciones", "total.atajadas": "Atajadas",
+}
 
 
-def buscar(indice, texto="", filtros=None, limite=50):
+def es_rango(clave_):
+    return clave_ in CAMPOS or clave_ in METRICAS and clave_ != "valor"
+
+
+def _dato(c, k):
+    if k.startswith("total."):
+        return c["totales"][k[6:]]
+    return c["valores"][k] if k in METRICAS else c[k]
+
+
+def opciones_de_rangos(indice):
+    """Cada dato que se puede acotar, con los valores entre los que se mueve."""
+    evaluadas = [c for c in indice.campanas.values() if c["evaluada"]]
+
+    def opcion(k, nombre, unidad):
+        valores = [v for c in evaluadas if (v := _dato(c, k)) is not None]
+        return {"clave": k, "nombre": nombre, "unidad": unidad,
+                "min": round(min(valores), 2) if valores else None, "max": round(max(valores), 2) if valores else None}
+    en_ligas = {k for c in evaluadas if c["ambito"] != "selecciones" for k, v in c["valores"].items() if v is not None}
+    rendimiento, solo_copa = [], []
+    for k, m in METRICAS.items():
+        if k != "valor":
+            (rendimiento if k in en_ligas else solo_copa).append(opcion(k, m[0], "%" if m[2] else "cada 90'"))
+    return {"perfil": [opcion(k, *v) for k, v in CAMPOS.items()], "rendimiento": rendimiento, "soloCopa": solo_copa}
+
+
+def buscar(indice, texto="", filtros=None, rangos=None, limite=50):
     """Ordena las campañas por cuánto encajan con el pedido. Los filtros pisan al texto."""
     pedido = interpretar(texto, indice)
-    pedido["minutos"] = pedido["minimos"].pop("minutos", None)
     for k, v in (filtros or {}).items():
         if k in FILTROS and v not in (None, "", []):
             pedido[k] = v
+    pedido["rangos"] |= rangos or {}
     referencia = indice.campanas.get(pedido["parecidoA"])
     if referencia and not referencia["evaluada"]:
         referencia = None
@@ -40,32 +77,28 @@ def buscar(indice, texto="", filtros=None, limite=50):
             for m in faltan:
                 sin_metrica.setdefault(METRICAS[m][0].lower(), set()).add(AMBITOS[c["ambito"]])
         elif cumple:
-            encontrados.append(_resultado(c, pedido["metricas"], referencia))
+            encontrados.append(_resultado(c, pedido, referencia))
     encontrados.sort(key=lambda r: (-r["puntaje"], -r["minutos"]))
+    presentes = pedido["ambitos"] or {r["ambito"] for r in encontrados}
     return {"total": len(encontrados), "resultados": encontrados[:limite],
             "interpretacion": _describir(pedido, referencia),
             "noEntendido": pedido["noEntendido"], "sinDato": sin_dato, "pocosMinutos": pocos_minutos,
-            "sinMetrica": [{"metrica": m, "ambitos": sorted(a)} for m, a in sin_metrica.items()]}
+            "sinMetrica": [{"metrica": m, "ambitos": sorted(a)} for m, a in sin_metrica.items()],
+            "parciales": [{"nombre": AMBITOS[a], "con": con, "total": total}
+                          for a, (con, total) in indice.cobertura.items() if a in presentes and con < 0.8 * total]}
 
 
 def _cumple(c, p):
-    """True, False, o None si cumple todo lo demás pero falta un dato del perfil."""
+    """True, False, o None si cumple todo lo demás pero falta alguno de los datos pedidos."""
     if p["puestos"] and c["puesto"] not in p["puestos"] \
-            or p["ambito"] and c["ambito"] != p["ambito"] \
+            or p["ambitos"] and c["ambito"] not in p["ambitos"] \
             or p["nacionalidades"] and c["nacionalidad"] not in p["nacionalidades"] \
             or p["equipo"] and p["equipo"] not in c["equipos"] \
-            or p["minutos"] and c["minutos"] < p["minutos"] \
             or p["nombre"] and not contiene(c, p["nombre"], entera=True):
         return False
-    for k, minimo in p["minimos"].items():
-        if (c["totales"][k] or 0) < minimo:
-            return False
     falta = False
-    for valor, minimo, maximo in ((c["edad"], p["edadMin"], p["edadMax"]),
-                                  (c["estatura"], p["alturaMin"], p["alturaMax"]),
-                                  (c["valorMercado"], None, p["valorMax"])):
-        if minimo is None and maximo is None:
-            continue
+    for k, (minimo, maximo) in p["rangos"].items():
+        valor = _dato(c, k)
         if valor is None:
             falta = True
         elif minimo is not None and valor < minimo or maximo is not None and valor > maximo:
@@ -78,7 +111,8 @@ def _cumple(c, p):
     return None if falta else True
 
 
-def _resultado(c, pedidas, referencia=None):
+def _resultado(c, pedido, referencia):
+    pedidas = pedido["metricas"]
     pesos = _pesos(c)
     puntaje = c["general"]
     if referencia:
@@ -88,11 +122,10 @@ def _resultado(c, pedidas, referencia=None):
     elif pedidas:
         puntaje = PARTE_PEDIDA * promedio(c["percentiles"], dict.fromkeys(pedidas, 1)) \
             + (1 - PARTE_PEDIDA) * c["general"]
-    motivos = list(pedidas)[:4]
+    motivos = list(dict.fromkeys([*pedidas, *(k for k in pedido["rangos"] if k in c["percentiles"])]))[:6]
     fuertes = sorted((m for m in pesos if m not in motivos and m in c["percentiles"]), key=lambda m: -c["percentiles"][m])
     motivos += fuertes[:max(0, 3 - len(motivos))]
-    return {**resumen(c), "puntaje": round(puntaje), "motivos": [_metrica(c, m) for m in motivos],
-            "pedidas": len(pedidas)}
+    return {**resumen(c), "puntaje": round(puntaje), "motivos": [_metrica(c, m) for m in motivos]}
 
 
 def _pesos(c):
@@ -114,7 +147,7 @@ def _metrica(c, m):
 
 def resumen(c):
     return {k: c[k] for k in ("id", "nombre", "nacionalidad", "ambito", "equipos", "competiciones", "puesto",
-                              "edad", "estatura", "pierna", "valorMercado", "finContrato", "partidos", "minutos", "evaluada")} | {
+                              "edad", "estatura", "pierna", "valorMercado", "finContrato", "partidos", "titular", "minutos", "evaluada")} | {
         "puestoNombre": PUESTOS[c["puesto"]], "ambitoNombre": c["competiciones"][0],
         "general": None if c["general"] is None else round(c["general"])}
 
@@ -186,22 +219,15 @@ def _describir(p, referencia):
         e.append({"izquierda": "Zurdo", "derecha": "Diestro", "ambas": "Usa las dos piernas"}[p["pierna"]])
     e += p["nacionalidades"]
     e += [x for x in (p["equipo"],) if x]
-    if p["ambito"]:
-        e.append(AMBITOS[p["ambito"]])
+    e += [AMBITOS[a] for a in p["ambitos"]]
     if p["nombre"]:
         e.append(f"Nombre: {p['nombre']}")
-    for k, unidad in (("edad", " años"), ("altura", " m")):
-        if p[k + "Min"] is not None:
-            e.append(f"Desde {p[k + 'Min']:g}{unidad}")
-        if p[k + "Max"] is not None:
-            e.append(f"Hasta {p[k + 'Max']:g}{unidad}")
-    if p["valorMax"] is not None:
-        e.append(f"Valor hasta {p['valorMax'] / 1e6:g} millones de euros")
-    if p["minutos"]:
-        e.append(f"Mínimo {p['minutos']} minutos")
-    nombres = {"goles": "goles", "asistencias": "asistencias", "tiros": "tiros", "pasesClave": "pases clave",
-               "regatesCompletados": "regates", "recuperaciones": "recuperaciones",
-               "intercepciones": "intercepciones", "atajadas": "atajadas", "partidos": "partidos"}
-    e += [f"Mínimo {v} {nombres[k]}" for k, v in p["minimos"].items()]
-    e += [("Pocas: " if not METRICAS[m][3] else "Destaca en: ") + METRICAS[m][0].lower() for m in p["metricas"]]
+    for k, (minimo, maximo) in p["rangos"].items():
+        nombre, unidad = CAMPOS.get(k) or ((METRICAS[k][0], "%" if METRICAS[k][2] else "cada 90'") if k in METRICAS
+                                           else (_OTROS_TOTALES[k], ""))
+        escala = 1e6 if k == "valorMercado" else 1
+        partes = [f"{palabra} {f'{v / escala:.2f}'.rstrip('0').rstrip('.').replace('.', ',')}"
+                  for palabra, v in (("desde", minimo), ("hasta", maximo)) if v is not None]
+        e.append(f"{nombre} {' '.join(partes)} {'millones de €' if escala > 1 else unidad}".strip())
+    e += [("Menos " if not METRICAS[m][3] else "Destaca en ") + METRICAS[m][0].lower() for m in p["metricas"]]
     return e

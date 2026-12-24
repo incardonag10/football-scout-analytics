@@ -12,7 +12,7 @@ Hace falta Python 3.10 o superior. No hay que instalar nada más.
 python -m scout
 ```
 
-La primera vez descarga unos 200 MB y tarda unos minutos. Después abre `http://localhost:8000` y, mientras esté abierto, revisa solo cada 7 días si hay datos nuevos.
+La primera vez descarga unos 4.300 partidos y tarda unos minutos. Después abre `http://localhost:8000` y, mientras esté abierto, revisa solo cada 7 días si hay datos nuevos.
 
 También funciona desde la terminal:
 
@@ -28,22 +28,39 @@ python -m scout actualizar
 
 - **Puesto, pierna, edad, altura y valor:** "defensor central de más de 1,85 hasta 3 millones"
 - **Cualidades:** "delantero goleador", "arquero con vallas invictas", "lateral con asistencias"
-- **Totales:** "delantero con más de 5 goles"
-- **Liga, equipo o nacionalidad:** "enganche uruguayo del Brasileirão"
+- **Mínimos y máximos:** "delantero con entre 5 y 10 goles", "extremo con más de 1,5 tiros por partido"
+- **Liga, equipo o nacionalidad:** "enganche uruguayo del Brasileirão", "central de la segunda argentina"
 - **Parecidos:** "parecido a Leandro Paredes"
+
+En la página, **Mínimos y máximos** permite acotar cada dato: edad, valor, altura, minutos, goles, tiros, faltas, atajadas y el resto.
 
 Lo que no entiende lo muestra en pantalla.
 
 ## Datos
 
-| Torneo | Período | Qué mide |
-|---|---|---|
-| Liga Profesional (Argentina) | ene–may 2026 | Goles, asistencias, minutos, tarjetas y goles en contra |
-| Brasileirão | ene–jun 2026 | Lo mismo |
-| Liga colombiana | jul–nov 2025 | Lo mismo |
-| Copa América | 2024 | Además pases, duelos, recuperaciones, regates y presión |
+Temporada 2026, al 23 de diciembre. "Con detalle" son los partidos con formación y eventos completos; el resto se descarta.
 
-Las ligas y los perfiles salen de [Transfermarkt Datasets](https://github.com/dcaribou/transfermarkt-datasets), que está en pausa desde julio de 2026. La Copa América sale de [StatsBomb Open Data](https://github.com/statsbomb/open-data). Los datos no se incluyen en el repositorio.
+| Torneo | Partidos con detalle | Tiros, faltas y atajadas |
+|---|---|---|
+| Liga Profesional (Argentina) | 509 de 510 | Sí |
+| Primera Nacional (Argentina, segunda) | 663 de 668 | No |
+| Brasileirão | 379 de 380 | Sí |
+| Brasileirão Serie B (segunda) | 375 de 384 | Sí |
+| Liga 1 de Perú | 306 de 310 | Sí |
+| Primera de Chile | 238 de 240 | Sí |
+| Liga colombiana | 419 de 420 | Sí |
+| LigaPro de Ecuador | 311 de 312 | Sí |
+| Liga boliviana | 181 de 240 | En 141 |
+| Primera de Paraguay | 132 de 264 | En 89 |
+| Primera de Venezuela | 117 de 233 | No |
+| Copa Libertadores | 154 de 155 | Sí |
+| Copa Sudamericana | 157 de 157 | Sí |
+
+En todos hay goles, asistencias, minutos, tarjetas y goles en contra. La Copa América 2024 suma pases, duelos, recuperaciones, regates y presión.
+
+**No están** la liga uruguaya (casi no tiene formaciones cargadas) ni las segundas de Chile, Perú, Colombia y los demás países: la fuente no las ofrece.
+
+Las ligas salen de ESPN, por un servicio público pero no documentado que puede cambiar sin aviso. Pierna, valor de mercado y contrato salen de [Transfermarkt Datasets](https://github.com/dcaribou/transfermarkt-datasets), en pausa desde julio de 2026; muchos jugadores de las ligas más chicas no los tienen. La Copa América sale de [StatsBomb Open Data](https://github.com/statsbomb/open-data). Los datos no se incluyen en el repositorio.
 
 ## Cómo se calcula el puntaje
 
@@ -52,14 +69,15 @@ Las ligas y los perfiles salen de [Transfermarkt Datasets](https://github.com/dc
 3. Con pocos minutos, el número se acerca al promedio del puesto para que una racha corta no engañe.
 4. Si pedís algo puntual, pesa 80 % eso y 20 % el nivel general. Los pesos están en `scout/config.py`.
 
-**Límites:** sin pases ni duelos en las ligas, el puntaje de defensores y mediocampistas es orientativo y se apoya en el valor de mercado, que es una opinión y no un rendimiento. Los puntajes de ligas distintas no miden la diferencia de nivel entre ellas.
+**Límites:** sin pases ni duelos en las ligas, el puntaje de defensores y mediocampistas es orientativo. Los puntajes de ligas distintas no miden la diferencia de nivel entre ellas.
 
 ## Estructura
 
 ```text
 scout/          motor de búsqueda
   config.py         ligas, métricas y pesos
-  transfermarkt.py  ligas sudamericanas y perfiles
+  espn.py           ligas y copas sudamericanas
+  transfermarkt.py  pierna, valor y contrato
   statsbomb.py      Copa América
   carga.py          actualización incremental
   puntajes.py       percentiles por puesto

@@ -24,13 +24,23 @@
       <div class="filtros">
         <label>Puesto <select name="puestos"><option value="">Todos</option></select></label>
         <label>Pierna <select name="pierna"><option value="">Cualquiera</option><option value="izquierda">Zurdo</option><option value="derecha">Diestro</option><option value="ambas">Las dos</option></select></label>
-        <label>Liga <select name="ambito"><option value="">Todas</option></select></label>
+        <label>Liga <select name="ambitos"><option value="">Todas</option></select></label>
         <label>Nacionalidad <select name="nacionalidades"><option value="">Todas</option></select></label>
         <label>Que destaque en <select name="metricas"><option value="">Nivel general</option></select></label>
-        <label>Edad máxima <input name="edadMax" type="number" min="15" max="45"></label>
-        <label>Valor máximo (millones de €) <input name="valor" type="number" min="0" step="any"></label>
-        <button type="button" id="limpiar">Limpiar</button>
+        <button type="button" id="limpiar">Limpiar todo</button>
       </div>
+      <details id="rangos">
+        <summary>Mínimos y máximos <span id="activos"></span></summary>
+        <p class="tenue">Completá solo lo que te importa. En gris se ve entre qué valores se mueve cada dato.</p>
+        <h2>Perfil y totales del torneo</h2>
+        <div class="grilla" id="rangos-perfil"></div>
+        <h2>Rendimiento</h2>
+        <div class="grilla" id="rangos-rendimiento"></div>
+        <details>
+          <summary>Más datos, solo de la Copa América</summary>
+          <div class="grilla" id="rangos-copa"></div>
+        </details>
+      </details>
     </form>
     <div id="lectura" aria-live="polite"></div>
     <ol id="resultados"></ol>
@@ -39,7 +49,7 @@
 </main>
 <aside id="bandeja" hidden></aside>
 <footer>
-  Ligas y perfiles: <a href="https://github.com/dcaribou/transfermarkt-datasets">Transfermarkt Datasets</a>. Copa América 2024: <a href="https://github.com/statsbomb/open-data">StatsBomb Open Data</a>.
+  Ligas y copas: ESPN. Pierna, valor y contrato: <a href="https://github.com/dcaribou/transfermarkt-datasets">Transfermarkt Datasets</a>. Copa América 2024: <a href="https://github.com/statsbomb/open-data">StatsBomb Open Data</a>.
 </footer>
 <script src="/app.js"></script>
 </body>

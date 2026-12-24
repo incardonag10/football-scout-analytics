@@ -151,6 +151,12 @@ def en_espanol(fuente):
     return _ESPANOL.get(igual_pais(fuente), fuente)
 
 
+def gentilicio(espanol):
+    """Expresión para un país o su gentilicio: 'argentina', 'argentino', 'argentinos'..."""
+    raices = next(r for _, nombre, r in _FILAS if nombre == espanol)
+    return "(?:" + "|".join([clave(espanol), *(r + _TERMINACION for r in raices.split(",") if r)]) + ")"
+
+
 def patrones():
     """[(expresión regular, nombre en español)], de los nombres más largos a los más cortos."""
     salida = []
